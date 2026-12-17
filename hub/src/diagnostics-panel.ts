@@ -37,7 +37,7 @@ export function createDiagnosticsPanel({ hub, store, silent, updates, buzz, outb
       owner: (() => { try { return ctx.pluginOwner; } catch { return undefined; } })(),
       ids: [...validRows.map((r) => r.id), ...RETIRED.map((r) => `${r.id}`)],
       details: store.getState().details,
-    }).concat("Running Buzz version: " + version, `Release role: ${hub.track} (${hub.trackBranch()}, ${hub.trackPolicyTag()})`, updateRequestLines(updates.lastRequest), silentUpdateLines(last), outboxWatchLines(outbox.refusals(), outbox.totals));
+    }).concat("Running Buzz version: " + version, `Release role: ${hub.track} (${hub.trackBranch()}, ${hub.trackPolicyTag()})`, updateRequestLines(updates.lastRequest), silentUpdateLines(last), outboxWatchLines(outbox.failedSends(), outbox.totals));
     return h("details", null,
       h("summary", null, "Diagnostics"),
       h("p", null, "Technical details for troubleshooting. Review before sharing."),

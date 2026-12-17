@@ -2463,13 +2463,15 @@ var MESSAGE_KIND = 9;
 /** The first words of the status messages EL Hub 2.2.0 and 2.2.1 posted, and the channel they went to. */
 var OLD_STATUS_HEADER = "EL Hub status:";
 var OLD_STATUS_CHANNEL = "el-hub-status";
-/** The refusals kept per community and identity: { [relayAuthor:viewer]: { at, refusals } }. */
-var OUTBOX_REFUSALS_KEY = "enrichlayer.hub:outboxRefusals";
-var OUTBOX_REFUSALS_MAX = 50;
+/** The failed sends kept per community and identity: { [relayAuthor:viewer]: { at, refusals } } (the key predates failures that are not refusals). */
+var FAILED_SENDS_KEY = "enrichlayer.hub:outboxRefusals";
+var FAILED_SENDS_MAX = 50;
 /** When the half-full notification last went out (epoch ms). */
 var OUTBOX_WARNED_KEY = "enrichlayer.hub:outboxWarned";
 /** When each plugin's refusal notification last went out (plugin id → epoch ms), Bleeding edge only. */
 var REFUSAL_NOTIFIED_KEY = "enrichlayer.hub:refusalNotified";
+/** The most dismissals one sweep asks for; the next sweep, OUTBOX_SWEEP_DEBOUNCE_MS later, continues. */
+var OUTBOX_DISMISS_PER_SWEEP = 32;
 /** The wait after an outbox change before a sweep, and the slow sweep that runs without one. */
 var OUTBOX_SWEEP_DEBOUNCE_MS = 2e3;
 var OUTBOX_SWEEP_MS = 9e5;
@@ -2499,16 +2501,31 @@ function hiddenSendPlugin(event) {
 	const d = event?.kind === 30315 ? tagValue(event, "d") : void 0;
 	return typeof d === "string" && d.startsWith("enrichlayer.") ? d.split("/")[0] : null;
 }
+/** The one-line json block of an old status message, and its largest json (status-channel.ts STATUS_JSON_MAX in 2.2.x). */
+var OLD_STATUS_JSON = /^```json\n([^\n]+)\n```$/m;
+var OLD_STATUS_JSON_MAX = 16384;
 /**
-* Whether `event` is a status message EL Hub 2.2.0 or 2.2.1 posted: kind 9 starting with OLD_STATUS_HEADER, in
-* one of `channelIds` (the channels named OLD_STATUS_CHANNEL, oldStatusChannelIds), replying to nothing. The one kind 9
-* the watch dismisses: EL Hub no longer posts them, and one that failed has no other way out of Buzz's outbox. A
-* person's message, and a report pasted in another channel, stay.
+* Whether `event` is a status message EL Hub 2.2.0 or 2.2.1 posted, exactly as they wrote it (statusMessageContent and
+* isOwnStatusMessage in status-channel.ts at 6b9edb2): kind 9, exactly one `h` tag, naming one of `channelIds` (the
+* channels named OLD_STATUS_CHANNEL, oldStatusChannelIds), no `e` tag, content starting with OLD_STATUS_HEADER and
+* holding a one-line json block whose json is an object with a numeric `v` (the report's version). The one kind 9 the
+* watch dismisses: EL Hub no longer posts them, and one that failed has no other way out of Buzz's outbox. A person's
+* message, even one starting with the header, a report pasted in another channel or a thread, stay.
 */
 function oldStatusMessage(event, channelIds) {
 	if (event?.kind !== MESSAGE_KIND || typeof event.content !== "string" || !event.content.startsWith("EL Hub status:")) return false;
+	if (event.content.length > 16896) return false;
 	const tags = list(event.tags).map(list);
-	return !tags.some((tag) => tag[0] === "e") && tags.some((tag) => tag[0] === "h" && typeof tag[1] === "string" && channelIds.includes(tag[1]));
+	const h = tags.filter((tag) => tag[0] === "h");
+	if (h.length !== 1 || typeof h[0][1] !== "string" || !channelIds.includes(h[0][1]) || tags.some((tag) => tag[0] === "e")) return false;
+	const json = OLD_STATUS_JSON.exec(event.content)?.[1];
+	if (!json || json.length > OLD_STATUS_JSON_MAX) return false;
+	try {
+		const report = JSON.parse(json);
+		return isPlainObject(report) && typeof report.v === "number";
+	} catch {
+		return false;
+	}
 }
 /** The ids of the channels named OLD_STATUS_CHANNEL in the session's channel list; none when it cannot be read. Never throws. */
 function oldStatusChannelIds(session) {
@@ -2526,13 +2543,19 @@ function oldStatusChannelIds(session) {
 function ourSendPlugin(event) {
 	const hidden = hiddenSendPlugin(event);
 	if (hidden || event?.kind !== MESSAGE_KIND) return hidden;
-	if (typeof event.content === "string" && event.content.startsWith("EL Hub status:")) return "enrichlayer.hub";
+	if (typeof event.content === "string" && event.content.startsWith("EL Hub status:") && OLD_STATUS_JSON.test(event.content)) return "enrichlayer.hub";
 	return list(event.tags).map(list).some((tag) => tag[0] === "e" && tag[3] === "review") ? "enrichlayer.review" : null;
 }
 /** Whether an outbox entry has settled without delivery: "failed" (refused or not) or "unconfirmed" ("unknown"). A send in flight, or any other state, has not. */
 var settledFailure = (item) => item.delivery === "failed" || item.delivery === "unknown";
-/** Whether an outbox entry was turned down ("failed"), not merely left unconfirmed: what the record keeps. */
-var refusedItem = (item) => item.delivery === "failed";
+/** Whether an outbox entry failed for good ("failed", or refused), not merely left unconfirmed: what the record keeps. */
+var failedItem = (item) => item.delivery === "failed" || item.refused === true;
+/**
+* Whether Buzz refused the send, which a retry cannot change: the relay's own flag (`refused`), or Buzz's signer turning
+* it down before it left ("Status rejected", "Message rejected"). A timeout or a send that never left is a failure, not
+* a refusal. The same test as Enrich Layer's refusedSend (enrich/src/team-sync.ts); a test checks the two agree.
+*/
+var refusedSend = (item) => item.refused === true || /(Status|Message) rejected/.test(typeof item.error === "string" ? item.error : "");
 /** The outbox's entries as Buzz lists them, every one of them counting toward its limit; null when there is no outbox, no snapshot, or it throws or is not a list. */
 function outboxEntries(outbox) {
 	try {
@@ -2548,35 +2571,49 @@ function outboxItems(outbox, entries = outboxEntries(outbox)) {
 }
 /**
 * Dismisses the entries among `items` that settled without delivery (settledFailure) and match `ours`, at most once per
-* event id in `tried` (the ids asked for already; a dismissal Buzz refuses is not asked again), and returns how many it
-* asked for. Nothing without a `dismiss` function. Never throws.
+* event id in `tried` (the ids asked for already; a dismissal Buzz refuses is not asked again) and at most `limit` of
+* them. Nothing without a `dismiss` function. Never throws.
 */
-function dismissSettled(outbox, ours, items = outboxItems(outbox), tried = /* @__PURE__ */ new Set()) {
+function dismissSettled(outbox, ours, items = outboxItems(outbox), tried = /* @__PURE__ */ new Set(), limit = Infinity) {
 	let dismiss;
 	try {
 		dismiss = outbox?.dismiss;
 	} catch {
-		return 0;
+		return {
+			asked: 0,
+			left: 0
+		};
 	}
-	if (typeof dismiss !== "function") return 0;
+	if (typeof dismiss !== "function") return {
+		asked: 0,
+		left: 0
+	};
 	let asked = 0;
+	let left = 0;
 	for (const item of items) {
 		if (tried.has(item.event.id) || !settledFailure(item) || !ours(item.event)) continue;
+		if (asked >= limit) {
+			left++;
+			continue;
+		}
 		tried.add(item.event.id);
+		asked++;
 		try {
 			Promise.resolve(dismiss.call(outbox, item.event.id)).catch(() => {});
-			asked++;
 		} catch {}
 	}
-	return asked;
+	return {
+		asked,
+		left
+	};
 }
 /**
-* Dismisses what our plugins left stranded in Buzz's outbox and returns how many: settled background sends
+* Dismisses what our plugins left stranded in Buzz's outbox (dismissSettled): settled background sends
 * (hiddenSendPlugin), which have no message row anyone could dismiss, and old EL Hub status messages in `channelIds`
 * (oldStatusMessage). Never another chat message, anything without our d tag, or a send in flight. Never throws.
 */
-function clearStrandedSends(outbox, channelIds = [], items = outboxItems(outbox), tried) {
-	return dismissSettled(outbox, (event) => hiddenSendPlugin(event) !== null || oldStatusMessage(event, channelIds), items, tried);
+function clearStrandedSends(outbox, channelIds = [], items = outboxItems(outbox), tried, limit) {
+	return dismissSettled(outbox, (event) => hiddenSendPlugin(event) !== null || oldStatusMessage(event, channelIds), items, tried, limit);
 }
 /** The outbox's outstanding entries, by state: every entry counts, one the watch cannot classify as "other". */
 function outboxTotals(entries) {
@@ -2591,7 +2628,7 @@ function outboxTotals(entries) {
 	};
 }
 /** A kept refusal when `value` is one, else null. */
-function parseRefusal(value) {
+function parseFailedSend(value) {
 	if (!isPlainObject(value)) return null;
 	const { id, at, plugin, kind, ref, delivery, error, buzz, hub } = value;
 	if (typeof id !== "string" || typeof at !== "number" || typeof plugin !== "string" || typeof kind !== "number" || typeof ref !== "string" || typeof delivery !== "string" || typeof error !== "string" || buzz !== null && typeof buzz !== "string" || typeof hub !== "string") return null;
@@ -2608,28 +2645,33 @@ function parseRefusal(value) {
 	};
 }
 /** The refusals kept for `scope`, newest first. */
-function readRefusals(raw, scope) {
+function readFailedSends(raw, scope) {
 	const entry = parseScopeMap(raw)[scope];
-	return isPlainObject(entry) ? list(entry.refusals).map(parseRefusal).filter((r) => r !== null) : [];
+	return isPlainObject(entry) ? list(entry.refusals).map(parseFailedSend).filter((r) => r !== null) : [];
 }
-/** The refusals among `items` from our plugins (ourSendPlugin), as they would be kept. */
-function refusalsIn(items, now, buzz) {
+/**
+* The failed sends among `items` from our plugins (ourSendPlugin), as they would be kept: "refused" when Buzz refused
+* them (refusedSend), else "failed". Buzz's error text never keeps the full d tag (it can hold a looked-up person's
+* key): each occurrence becomes `ref`.
+*/
+function failedSendsIn(items, now, buzz) {
 	const out = [];
 	for (const item of items) {
 		const plugin = ourSendPlugin(item.event);
-		if (!plugin || !refusedItem(item)) continue;
+		if (!plugin || !failedItem(item)) continue;
 		const d = tagValue(item.event, "d");
 		const h = tagValue(item.event, "h");
 		const ref = typeof d === "string" ? d.split(":")[0] : typeof h === "string" ? `h ${h}` : "";
-		const error = typeof item.error === "string" ? item.error.slice(0, 200) : "";
+		let error = typeof item.error === "string" ? item.error : "";
+		if (typeof d === "string" && d !== "") error = error.split(d).join(ref);
 		out.push({
 			id: item.event.id,
 			at: now,
 			plugin,
 			kind: item.event.kind,
 			ref,
-			delivery: item.refused === true ? "refused" : item.delivery,
-			error,
+			delivery: refusedSend(item) ? "refused" : "failed",
+			error: error.slice(0, 200),
 			buzz,
 			hub: VERSION
 		});
@@ -2637,11 +2679,11 @@ function refusalsIn(items, now, buzz) {
 	return out;
 }
 /**
-* Adds `found` to the refusals kept for `scope` (newest first, OUTBOX_REFUSALS_MAX at most), leaving out the event ids
+* Adds `found` to the failed sends kept for `scope` (newest first, FAILED_SENDS_MAX at most), leaving out the event ids
 * already kept. Returns the storage text and the refusals that were new.
 */
-function recordRefusals(raw, scope, found, now) {
-	const kept = readRefusals(raw, scope);
+function recordFailedSends(raw, scope, found, now) {
+	const kept = readFailedSends(raw, scope);
 	const known = new Set(kept.map((r) => r.id));
 	const added = [];
 	for (const refusal of found) {
@@ -2660,17 +2702,22 @@ function recordRefusals(raw, scope, found, now) {
 		added
 	};
 }
-/** Diagnostics' lines: the refusals kept here (count, then the latest few) and the outbox's totals. */
-function outboxWatchLines(refusals, totals) {
+/**
+* Diagnostics' lines: the failed sends kept here (refused and other failures counted apart, then the latest few) and
+* the outbox's totals, all from one snapshot.
+*/
+function outboxWatchLines(failed, totals) {
 	const states = totals ? Object.entries(totals.byState).map(([state, n]) => `${state} ${n}`).join(", ") : "";
+	const refused = failed.filter((f) => f.delivery === "refused").length;
 	return [
-		`Sends Buzz refused: ${refusals.length}${refusals.length ? ` (latest ${Math.min(refusals.length, DIAGNOSTIC_REFUSALS)} below)` : ""}`,
-		...refusals.slice(0, DIAGNOSTIC_REFUSALS).map((r) => `  ${new Date(r.at).toISOString()} ${r.plugin} kind ${r.kind}${r.ref ? ` ${r.ref}` : ""}: ${r.delivery}${r.error ? `, ${r.error}` : ""} (Buzz ${r.buzz ?? "?"}, EL Hub ${r.hub})`),
-		totals ? `Buzz outbox: ${totals.outstanding} of 256 outstanding${states ? ` (${states})` : ""}` : "Buzz outbox: not available"
+		`Sends Buzz refused: ${refused}; failed without a refusal (timed out or never sent): ${failed.length - refused}${failed.length ? ` (latest ${Math.min(failed.length, DIAGNOSTIC_REFUSALS)} below)` : ""}`,
+		...failed.slice(0, DIAGNOSTIC_REFUSALS).map((r) => `  ${new Date(r.at).toISOString()} ${r.plugin} kind ${r.kind}${r.ref ? ` ${r.ref}` : ""}: ${r.delivery}${r.error ? `, ${r.error}` : ""} (Buzz ${r.buzz ?? "?"}, EL Hub ${r.hub})`),
+		totals ? `Buzz outbox: ${totals.outstanding} of 256 outstanding${states ? ` (${states})` : ""}` : "Buzz outbox: not available",
+		"From Buzz 1.0.19, Buzz's own count also includes items other Buzz windows left, so it can be higher than this."
 	];
 }
 /** The page notice and notification when the outbox is half full. */
-var outboxFullText = (outstanding) => `Buzz is holding ${outstanding} unsent items. At 256 it stops sending anything, your messages included. Failed chat messages show Retry in their chat, where you can also remove them. EL Hub clears the ones team plugins sent in the background.`;
+var outboxFullText = (outstanding) => `Buzz's outbox holds ${outstanding} items. At 256 Buzz stops sending anything, your messages included. A failed chat message shows Retry in its chat, where you can also remove it. EL Hub removes the background updates of EL Hub and Enrich Layer that Buzz could not send.`;
 /** The Bleeding edge notification for a new refusal of `name`'s send. */
 var refusalText = (name, error) => `Buzz refused a send from ${name}${error ? `: ${error}` : ""}. You see this on Bleeding edge so it can be fixed before Stable.`;
 /** The session's outbox when it is an object, else undefined (a getter that throws included). */
@@ -2690,17 +2737,25 @@ function recordScope(session) {
 		return null;
 	}
 }
+/** A watch that does nothing: what the page reads when the outbox watch could not start (apply.ts). */
+var INERT_OUTBOX_WATCH = {
+	totals: null,
+	remaining: 0,
+	failedSends: () => [],
+	useWatch: () => 0
+};
 function startOutboxWatch(hub, buzz) {
 	const { ctx, React } = hub;
 	const changed = createSignal();
 	let revision = 0;
 	let totals = null;
+	let remaining = 0;
 	let scope = null;
 	let buzzVersion = null;
 	let stopped = true;
 	const tried = /* @__PURE__ */ new Set();
+	const recorded = /* @__PURE__ */ new Set();
 	const triedAt = /* @__PURE__ */ new Map();
-	const lastTried = (key, stored) => Math.max(triedAt.get(key) ?? 0, Number.isFinite(Number(stored)) ? Number(stored) : 0);
 	/** One pass: record our plugins' refusals, dismiss our settled background sends, warn when half full. Never throws. */
 	function sweep() {
 		if (stopped) return;
@@ -2712,24 +2767,24 @@ function startOutboxWatch(hub, buzz) {
 			const now = Date.now();
 			const listed = new Set(items.map((item) => item.event.id));
 			for (const id of tried) if (!listed.has(id)) tried.delete(id);
+			for (const id of recorded) if (!listed.has(id)) recorded.delete(id);
 			scope = recordScope(session);
 			if (scope) {
-				const raw = readStored(OUTBOX_REFUSALS_KEY);
-				const found = refusalsIn(items, now, buzzVersion);
-				const { text, added } = found.length ? recordRefusals(raw, scope, found, now) : {
-					text: raw,
+				const found = failedSendsIn(items, now, buzzVersion).filter((f) => !recorded.has(f.id));
+				for (const f of found) recorded.add(f.id);
+				const raw = found.length ? readStored(FAILED_SENDS_KEY) : null;
+				const { text, added } = found.length ? recordFailedSends(raw, scope, found, now) : {
+					text: null,
 					added: []
 				};
-				if (added.length && text !== null) writeStored(OUTBOX_REFUSALS_KEY, text);
-				if (hub.track === "bleeding-edge") notifyRefusals(added, now);
+				if (added.length && text !== null) writeStored(FAILED_SENDS_KEY, text);
+				if (hub.track === "bleeding-edge") notifyRefusals(added.filter((f) => f.delivery === "refused"), now);
 			}
-			const asked = clearStrandedSends(outbox, oldStatusChannelIds(session), items, tried);
+			const pass = clearStrandedSends(outbox, oldStatusChannelIds(session), items, tried, 32);
+			if (pass.left) schedule();
 			totals = entries ? outboxTotals(entries) : null;
-			if (totals) totals = {
-				...totals,
-				outstanding: Math.max(0, totals.outstanding - asked)
-			};
-			if (totals && totals.outstanding >= 128) warnFull(totals.outstanding, now);
+			remaining = totals ? Math.max(0, totals.outstanding - pass.asked - pass.left) : 0;
+			if (totals && remaining >= 128) warnFull(remaining, now);
 		} catch {}
 		revision++;
 		changed.notify();
@@ -2740,7 +2795,7 @@ function startOutboxWatch(hub, buzz) {
 	*/
 	async function notifyOnce(key, stored, record, body, now) {
 		const submit = hub.submit;
-		if (typeof submit !== "function" || notifiedWithinADay(lastTried(key, stored), now)) return;
+		if (typeof submit !== "function" || notifiedWithinADay(triedAt.get(key), now) || notifiedWithinADay(stored, now)) return;
 		triedAt.set(key, now);
 		record(now);
 		try {
@@ -2755,9 +2810,9 @@ function startOutboxWatch(hub, buzz) {
 	function warnFull(outstanding, now) {
 		return notifyOnce("outbox-full", readStored(OUTBOX_WARNED_KEY), (at) => writeStored(OUTBOX_WARNED_KEY, String(at)), outboxFullText(outstanding), now);
 	}
-	async function notifyRefusals(added, now) {
+	async function notifyRefusals(refused, now) {
 		const named = /* @__PURE__ */ new Set();
-		for (const refusal of added) {
+		for (const refusal of refused) {
 			if (named.has(refusal.plugin)) continue;
 			named.add(refusal.plugin);
 			const record = (at) => writeStored(REFUSAL_NOTIFIED_KEY, JSON.stringify({
@@ -2840,7 +2895,10 @@ function startOutboxWatch(hub, buzz) {
 		get totals() {
 			return totals;
 		},
-		refusals: () => scope ? readRefusals(readStored(OUTBOX_REFUSALS_KEY), scope) : [],
+		get remaining() {
+			return remaining;
+		},
+		failedSends: () => scope ? readFailedSends(readStored(FAILED_SENDS_KEY), scope) : [],
 		useWatch: () => React.useSyncExternalStore(changed.subscribe, () => revision, () => revision)
 	};
 }
@@ -3382,7 +3440,7 @@ function createDiagnosticsPanel({ hub, store, silent, updates, buzz, outbox }) {
 			})(),
 			ids: [...validRows.map((r) => r.id), ...RETIRED.map((r) => `${r.id}`)],
 			details: store.getState().details
-		}).concat("Running Buzz version: " + version, `Release role: ${hub.track} (${hub.trackBranch()}, ${hub.trackPolicyTag()})`, updateRequestLines(updates.lastRequest), silentUpdateLines(last), outboxWatchLines(outbox.refusals(), outbox.totals));
+		}).concat("Running Buzz version: " + version, `Release role: ${hub.track} (${hub.trackBranch()}, ${hub.trackPolicyTag()})`, updateRequestLines(updates.lastRequest), silentUpdateLines(last), outboxWatchLines(outbox.failedSends(), outbox.totals));
 		return h("details", null, h("summary", null, "Diagnostics"), h("p", null, "Technical details for troubleshooting. Review before sharing."), h("pre", null, lines.join("\n")), h("button", {
 			...button(),
 			onClick: () => {
@@ -4185,7 +4243,7 @@ function createHubPage(app) {
 	/** Buzz's outbox half full (outbox-watch.ts): how many unsent items it holds and what the person can do. */
 	function OutboxNotice() {
 		app.outbox.useWatch();
-		const outstanding = app.outbox.totals?.outstanding ?? 0;
+		const outstanding = app.outbox.remaining;
 		if (outstanding < 128) return null;
 		return h("div", {
 			"data-el-notice": "",
@@ -4889,13 +4947,18 @@ function apply(ctx) {
 	const silent = createSilentUpdates(hub, store);
 	startReminders(hub, store);
 	const buzz = createBuzzServices(hub);
+	const updates = createUpdateRequests(hub, store, silent);
+	let outbox = INERT_OUTBOX_WATCH;
+	try {
+		outbox = startOutboxWatch(hub, buzz);
+	} catch {}
 	const app = {
 		hub,
 		store,
 		silent,
-		updates: createUpdateRequests(hub, store, silent),
+		updates,
 		buzz,
-		outbox: startOutboxWatch(hub, buzz)
+		outbox
 	};
 	const { HubPage, Badge } = createHubPage(app);
 	const ChannelsPage = createChannelsPage(app);
@@ -4932,4 +4995,4 @@ function apply(ctx) {
 		});
 	} catch {}
 }
-export { ANNOUNCEMENT_POLL_MS, APPROVE_BAD_POLICY, APPROVE_CANCELLED, APPROVE_CANCELLED_KEPT, APPROVE_MISS_WINDOW_MS, APPROVE_MOVE_WAIT_MS, APPROVE_NO_INSTALLER, APPROVE_NO_POLICY, APPROVE_RETRY_MS, APPROVE_SELF, APPROVE_SETTLED_KEY, APPROVE_TRY_OTHER, APPROVE_UNAVAILABLE, BELOW_MINIMUM_TEXT, BELOW_MINIMUM_WHY, BLEEDING_BRANCH, BLEEDING_POLICY_TAG, BUZZ_DOWNLOAD, BUZZ_MAX_PENDING, BUZZ_VERSIONS_ASSET, CATALOG, CHECK_RESULT_KEY, CHECK_RESULT_MS, DEFAULT_TRACK, HIDDEN_SEND_KIND, LEGACY_VERSIONS, MIN_BUZZ, NEEDS_OK_GAP_MS, NEEDS_OK_KEY, OLD_STATUS_CHANNEL, OLD_STATUS_HEADER, OTHER_COPY_MIN_MS, OTHER_COPY_TEXT, OUR_D_PREFIX, OUTBOX_REFUSALS_KEY, OUTBOX_REFUSALS_MAX, OUTBOX_SWEEP_DEBOUNCE_MS, OUTBOX_SWEEP_MS, OUTBOX_WARNED_KEY, OUTBOX_WARN_AT, PAGE_ICON, POLICY_MARKER, POLICY_TAG, READINESS_KEY, REFUSAL_NOTIFIED_KEY, RELEASES, RETIRED, REVISION_CHARS, SELF_ID, SETUP_REPORT_MAX, SIGNATURE_KIND, SILENT_EXIT, SILENT_FIRST_MS, SILENT_ORIGINS, SILENT_POLL_MS, SILENT_PROBLEMS, SILENT_RETRY_FAST_MS, SILENT_RETRY_PLAIN, SILENT_RETRY_SLOW_MS, SILENT_RUN_LIMIT_MS, SILENT_SETTLE_MS, SILENT_SIGNER, SILENT_SOURCE, STABLE_BRANCH, SUMS_MARKER, TEAM_DEFAULTS, TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_KEY, TEAM_REPOSITORY, TRACK_KEY, UPDATER_APPLIED_KEY, UPDATER_VERDICT_KEY_PREFIX, UPDATE_FAILED, UPDATE_OPENED, UPDATE_REFRESH_MS, UPDATE_SETTLE_MS, UPDATE_THROTTLE_MS, UPDATE_VERDICT_MS, VERSION_KEY_PREFIX, VERSION_SINCE_KEY_PREFIX, ageText, apply, approvalSource, approveBothRefusedText, approveInBuzz, approveText, atPolicyPin, bakedVersionOf, branchOf, buzzodzAsset, candidateTokens, checkRecordResult, checkResultText, classifyInstallSource, clearStrandedSends, collectDiagnostics, communityHost, compareBuzzVersions, compareVersions, countStatuses, directoryRows, fallbackBuzzodzVersion, fetchRelease, fetchTeamPolicy, hiddenSendPlugin, inject, installedRetired, isHex, isMac, isUpdateTrack, isValidPluginId, joinedChannelIds, lastCheckText, lastCheckedAt, meetsMinimum, nonMacText, observationAge, oldStatusChannelIds, oldStatusMessage, optionalRows, otherSourceText, ourSendPlugin, outboxFullText, outboxTotals, outboxWatchLines, parseApplyOutput, parseBuzzVersions, parseInstallSource, parseObservation, parseSums, pluginUpdateState, policyPinRevisions, policyTagOf, progressText, publishTeamDefaults, queueOutcome, readAnnouncedVersion, readApproveForm, readApproveSettled, readRefusals, readRevision, readSavedVerdict, readSource, readSourceInfo, readStatus, readUpdateSnapshot, readUpdateTrack, readinessChecks, readinessSummary, recordRefusals, refusalText, refusalsIn, reminderDue, reminderText, removeSteps, repositoryKey, repositorySpellings, requiredRows, reviewPath, rowChip, runSilentUpdate, runningBuzzVersion, sameRepository, sameRevision, saveUpdaterVerdicts, schnorrVerify, settledIds, settledText, setupQueue, setupReportText, sha256, silentProblem, silentRetry, silentThenSettled, silentUnchanged, silentUpdateLines, silentUpdater, snapshotText, statusChip, stepLabel, summary, trackLabel, trackVersionSince, updateNotifications, updateOffer, updateRefreshDue, updateRequestLines, updateStepOutcome, updaterCannotRun, updaterVerdictOf, updaterVerdicts, validSemver, validateCatalog, verifyDetached, versionLabel, writeUpdateTrack };
+export { ANNOUNCEMENT_POLL_MS, APPROVE_BAD_POLICY, APPROVE_CANCELLED, APPROVE_CANCELLED_KEPT, APPROVE_MISS_WINDOW_MS, APPROVE_MOVE_WAIT_MS, APPROVE_NO_INSTALLER, APPROVE_NO_POLICY, APPROVE_RETRY_MS, APPROVE_SELF, APPROVE_SETTLED_KEY, APPROVE_TRY_OTHER, APPROVE_UNAVAILABLE, BELOW_MINIMUM_TEXT, BELOW_MINIMUM_WHY, BLEEDING_BRANCH, BLEEDING_POLICY_TAG, BUZZ_DOWNLOAD, BUZZ_MAX_PENDING, BUZZ_VERSIONS_ASSET, CATALOG, CHECK_RESULT_KEY, CHECK_RESULT_MS, DEFAULT_TRACK, FAILED_SENDS_KEY, FAILED_SENDS_MAX, HIDDEN_SEND_KIND, INERT_OUTBOX_WATCH, LEGACY_VERSIONS, MIN_BUZZ, NEEDS_OK_GAP_MS, NEEDS_OK_KEY, OLD_STATUS_CHANNEL, OLD_STATUS_HEADER, OTHER_COPY_MIN_MS, OTHER_COPY_TEXT, OUR_D_PREFIX, OUTBOX_DISMISS_PER_SWEEP, OUTBOX_SWEEP_DEBOUNCE_MS, OUTBOX_SWEEP_MS, OUTBOX_WARNED_KEY, OUTBOX_WARN_AT, PAGE_ICON, POLICY_MARKER, POLICY_TAG, READINESS_KEY, REFUSAL_NOTIFIED_KEY, RELEASES, RETIRED, REVISION_CHARS, SELF_ID, SETUP_REPORT_MAX, SIGNATURE_KIND, SILENT_EXIT, SILENT_FIRST_MS, SILENT_ORIGINS, SILENT_POLL_MS, SILENT_PROBLEMS, SILENT_RETRY_FAST_MS, SILENT_RETRY_PLAIN, SILENT_RETRY_SLOW_MS, SILENT_RUN_LIMIT_MS, SILENT_SETTLE_MS, SILENT_SIGNER, SILENT_SOURCE, STABLE_BRANCH, SUMS_MARKER, TEAM_DEFAULTS, TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_KEY, TEAM_REPOSITORY, TRACK_KEY, UPDATER_APPLIED_KEY, UPDATER_VERDICT_KEY_PREFIX, UPDATE_FAILED, UPDATE_OPENED, UPDATE_REFRESH_MS, UPDATE_SETTLE_MS, UPDATE_THROTTLE_MS, UPDATE_VERDICT_MS, VERSION_KEY_PREFIX, VERSION_SINCE_KEY_PREFIX, ageText, apply, approvalSource, approveBothRefusedText, approveInBuzz, approveText, atPolicyPin, bakedVersionOf, branchOf, buzzodzAsset, candidateTokens, checkRecordResult, checkResultText, classifyInstallSource, clearStrandedSends, collectDiagnostics, communityHost, compareBuzzVersions, compareVersions, countStatuses, directoryRows, failedSendsIn, fallbackBuzzodzVersion, fetchRelease, fetchTeamPolicy, hiddenSendPlugin, inject, installedRetired, isHex, isMac, isUpdateTrack, isValidPluginId, joinedChannelIds, lastCheckText, lastCheckedAt, meetsMinimum, nonMacText, observationAge, oldStatusChannelIds, oldStatusMessage, optionalRows, otherSourceText, ourSendPlugin, outboxFullText, outboxTotals, outboxWatchLines, parseApplyOutput, parseBuzzVersions, parseInstallSource, parseObservation, parseSums, pluginUpdateState, policyPinRevisions, policyTagOf, progressText, publishTeamDefaults, queueOutcome, readAnnouncedVersion, readApproveForm, readApproveSettled, readFailedSends, readRevision, readSavedVerdict, readSource, readSourceInfo, readStatus, readUpdateSnapshot, readUpdateTrack, readinessChecks, readinessSummary, recordFailedSends, refusalText, refusedSend, reminderDue, reminderText, removeSteps, repositoryKey, repositorySpellings, requiredRows, reviewPath, rowChip, runSilentUpdate, runningBuzzVersion, sameRepository, sameRevision, saveUpdaterVerdicts, schnorrVerify, settledIds, settledText, setupQueue, setupReportText, sha256, silentProblem, silentRetry, silentThenSettled, silentUnchanged, silentUpdateLines, silentUpdater, snapshotText, statusChip, stepLabel, summary, trackLabel, trackVersionSince, updateNotifications, updateOffer, updateRefreshDue, updateRequestLines, updateStepOutcome, updaterCannotRun, updaterVerdictOf, updaterVerdicts, validSemver, validateCatalog, verifyDetached, versionLabel, writeUpdateTrack };

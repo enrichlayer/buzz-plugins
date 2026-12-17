@@ -36,7 +36,7 @@ export function createHubPage(app: HubApp) {
   /** Buzz's outbox half full (outbox-watch.ts): how many unsent items it holds and what the person can do. */
   function OutboxNotice() {
     app.outbox.useWatch();
-    const outstanding = app.outbox.totals?.outstanding ?? 0;
+    const outstanding = app.outbox.remaining;
     if (outstanding < OUTBOX_WARN_AT) return null;
     return h("div", { "data-el-notice": "", "data-el-section": "outbox", role: "group", "aria-label": "Unsent items" },
       h("p", { role: "status" }, outboxFullText(outstanding)));

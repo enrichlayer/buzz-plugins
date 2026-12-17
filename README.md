@@ -73,22 +73,25 @@ The EL Hub page has these parts, top to bottom:
 | **Diagnostics** | Technical details for troubleshooting, with **Sends Buzz refused** and the outbox's totals (see below). |
 | **Manage plugins**, **Browse channels** | Buzz's plugin settings, and the community's open channels to preview or join. |
 
-**Outbox watch.** Buzz keeps every send it could not deliver in its outbox
-until someone retries or removes it, and at 256 outstanding items it stops
-sending anything, chat messages included. On every computer EL Hub removes the
-sends our plugins make in the background (kind 30315 with a `d` tag starting
-`enrichlayer.`) once they have failed or gone unconfirmed, and the failed
-status messages EL Hub 2.2.0 and 2.2.1 posted in `#el-hub-status`: at start, a
-few seconds after the outbox changes and every 15 minutes. It never removes any
+**Outbox watch.** Buzz keeps every send in its outbox until it is confirmed, and
+one it could not deliver until someone retries or removes it; at 256 items it
+stops sending anything, chat messages included. On every computer EL Hub removes
+the background updates of EL Hub and Enrich Layer that Buzz could not send (kind
+30315 with a `d` tag starting `enrichlayer.`, once failed or unconfirmed), and
+the failed status messages EL Hub 2.2.0 and 2.2.1 posted in `#el-hub-status`,
+matched exactly as those versions wrote them: at start, a few seconds after the
+outbox changes and every 15 minutes, at most 32 a pass. It never removes any
 other chat message, a send still in flight or anything another plugin or Buzz
-sent, and on a Buzz whose outbox it cannot read as expected it removes nothing. It
-records the latest 50 sends of our plugins that Buzz refused (when, plugin,
-kind, `d` tag or channel, Buzz's error, the Buzz and EL Hub versions; never a
-message's text), shown in **Diagnostics** under **Sends Buzz refused** with the
-outbox's totals. At 128 unsent items (everything Buzz holds, not only ours) the top of the EL Hub page says so and EL
-Hub sends one notification a day. On **Bleeding edge** only, a new refusal of a
-team plugin's send also sends a notification (at most once a day per plugin),
-so it is caught before the build is promoted to Stable.
+sent, and on a Buzz whose outbox it cannot read as expected it removes nothing.
+It records the latest 50 failed sends of our plugins, each marked refused or
+failed (timed out or never sent), with when, plugin, kind, `d` tag or channel,
+Buzz's error and the Buzz and EL Hub versions (never a message's text or a
+looked-up key), shown in **Diagnostics** under **Sends Buzz refused** with the
+outbox's totals. At 128 items that stay (everything Buzz holds, not only ours)
+the top of the EL Hub page says so and EL Hub sends one notification a day. On
+**Bleeding edge** only, a new refusal of a team plugin's send (not a timeout)
+also sends a notification (at most once a day per plugin), so it is caught
+before the build is promoted to Stable.
 
 ### Plugins we no longer use
 

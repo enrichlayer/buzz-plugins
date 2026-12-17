@@ -51,8 +51,9 @@ messages ([postmortem](docs/postmortems/2026-12-16-status-reports-filled-outbox.
 - **Never let your own failed sends pile up.** Buzz keeps each failed send in its outbox and refuses every send at
   256 outstanding (`src/features/relay/outbox.ts`, `MAX_PENDING`). Dismiss settled failures the plugin created
   (`outbox.dismiss`), and stop resending what the relay refused. EL Hub's outbox watch (`hub/src/outbox-watch.ts`)
-  also dismisses settled kind 30315 sends with a `d` tag under `enrichlayer.` on every machine, as a safety net, and
-  records our refused sends in its Diagnostics ("Sends Buzz refused").
+  also dismisses settled kind 30315 sends with a `d` tag under `enrichlayer.` on every machine, as a safety net, and the
+  failed status messages EL Hub 2.2.0 and 2.2.1 posted in `#el-hub-status`, and records our failed and refused sends
+  in its Diagnostics ("Sends Buzz refused").
 - **Cap and back off background sends** (any send no person asked for).
 - **A fix meant for everyone must reach Linux and Windows.** They get no silent update and must press Update; check
   that path, not only the Mac it was tested on.

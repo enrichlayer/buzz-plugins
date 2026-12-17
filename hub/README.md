@@ -18,18 +18,23 @@ On macOS, EL Hub updates team plugins without a review, to the versions in the t
 updates runs that now; otherwise it runs 15 seconds after EL Hub starts and checks again every 5 minutes. While a team
 plugin is missing, EL Hub sends a reminder notification at most once every 20 hours.
 
-EL Hub also watches Buzz's outbox, where Buzz keeps every send it could not deliver until someone retries or removes
-it; at 256 outstanding items Buzz stops sending anything, your own messages included. On every computer, at start, a
-few seconds after the outbox changes and every 15 minutes, EL Hub removes the sends our plugins make in the background
-(kind 30315 with a `d` tag starting `enrichlayer.`, such as the status reports and hidden-agents lists older EL Hubs
-sent and Enrich Layer's shared lookups) once they have failed or gone unconfirmed, and the status messages EL Hub
-2.2.0 and 2.2.1 posted in `#el-hub-status` that failed or went unconfirmed. It never removes any other chat message (yours or a Reviews
-message), a send still in flight, or anything another plugin or Buzz sent. It reads each part of the outbox with care,
-so a Buzz that lacks one or shapes it differently gets no clean-up, never a wrong one. It records the latest 50 sends
-of our plugins that Buzz refused, and Diagnostics shows them under "Sends Buzz refused" with the outbox's totals. When
-Buzz holds 128 unsent items or more (counting everything it holds, not only ours), the top of the page says so and EL
-Hub sends one notification a day. On the Bleeding edge role only, a new refusal of a team plugin's send also sends a
-notification, at most once a day per plugin, so it is fixed before Stable.
+EL Hub also watches Buzz's outbox, where Buzz keeps every send until it is confirmed, and one it could not deliver
+until someone retries or removes it; at 256 items Buzz stops sending anything, your own messages included. On every
+computer, at start, a few seconds after the outbox changes and every 15 minutes, EL Hub removes the background updates
+of EL Hub and Enrich Layer that Buzz could not send (kind 30315 with a `d` tag starting `enrichlayer.`, such as the
+status reports and hidden-agents lists older EL Hubs sent and Enrich Layer's shared lookups, once failed or
+unconfirmed), at most 32 a pass so a full outbox clears over a few seconds, and the status messages EL Hub 2.2.0 and
+2.2.1 posted in `#el-hub-status` that failed or went unconfirmed, matched exactly as those versions wrote them (one
+`h` tag, no reply, the header line and the one-line JSON report). It never removes any other chat message (yours, even
+one starting "EL Hub status:", or a Reviews message), a send still in flight, or anything another plugin or Buzz sent.
+It reads each part of the outbox with care, so a Buzz that lacks one or shapes it differently gets no clean-up, never
+a wrong one. It records the latest 50 failed sends of our plugins, each marked refused (Buzz turned it down) or failed
+(it timed out or never left), and Diagnostics shows them under "Sends Buzz refused" with the outbox's totals. From
+Buzz 1.0.19, Buzz's own count also includes what other Buzz windows left, so it can be higher than the one EL Hub
+shows. When 128 items or more stay in the outbox (counting everything Buzz holds, not only ours, less what EL Hub is
+removing), the top of the page says so and EL Hub sends one notification a day. On the Bleeding edge role only, a new
+refusal of a team plugin's send (not a timeout) also sends a notification, at most once a day per plugin, so it is
+fixed before Stable.
 
 ## Settings
 
@@ -79,9 +84,10 @@ On this device (localStorage):
   everyone).
 - `enrichlayer.hub.updater-verdict:<plugin id>`: whether the last updater run left the plugin current or behind.
 - `enrichlayer.hub.version-since:<plugin id>`: since when a plugin has been at its current version.
-- `enrichlayer.hub:outboxRefusals`: the latest 50 sends of our plugins that Buzz refused, for each community and
-  identity (the 8 most recent): when, the plugin, the event kind, its `d` tag up to the first `:` (for a message, its
-  channel id; never its text), Buzz's state and error, and the Buzz and EL Hub versions.
+- `enrichlayer.hub:outboxRefusals`: the latest 50 failed sends of our plugins (refused or failed), for each community
+  and identity (the 8 most recent): when, the plugin, the event kind, its `d` tag up to the first `:` (for a message,
+  its channel id; never its text), refused or failed, Buzz's error (with the full `d` tag shortened the same way), and
+  the Buzz and EL Hub versions.
 - `enrichlayer.hub:outboxWarned`: when EL Hub last warned that Buzz's outbox is half full.
 - `enrichlayer.hub:refusalNotified`: when EL Hub last notified a refusal, for each plugin (Bleeding edge only).
 - `enrichlayer.team-defaults.v1`: the team's default settings for other plugins (Enrich Layer, el-unfurl and Linear read it).

@@ -5,7 +5,7 @@ import { createBuzzServices } from "./buzz-services";
 import { CHANNELS_PAGE_ID, PAGE_ICON, PAGE_ID } from "./catalog";
 import { createChannelsPage } from "./channels-page";
 import { createHubPage } from "./hub-page";
-import { startOutboxWatch } from "./outbox-watch";
+import { INERT_OUTBOX_WATCH, startOutboxWatch } from "./outbox-watch";
 import { createPageStore } from "./page-state";
 import { startReminders } from "./reminders";
 import { createRuntime } from "./runtime";
@@ -27,7 +27,9 @@ export function apply(ctx: Context) {
   startReminders(hub, store);
   const buzz = createBuzzServices(hub);
   const updates = createUpdateRequests(hub, store, silent);
-  const outbox = startOutboxWatch(hub, buzz);
+  // A watch that throws must not stop the pages from registering below.
+  let outbox = INERT_OUTBOX_WATCH;
+  try { outbox = startOutboxWatch(hub, buzz); } catch {}
   const app = { hub, store, silent, updates, buzz, outbox };
   const { HubPage, Badge } = createHubPage(app);
   const ChannelsPage = createChannelsPage(app);
