@@ -45,10 +45,14 @@ messages ([postmortem](docs/postmortems/2026-12-16-status-reports-filled-outbox.
 
 - **Send only what Buzz accepts.** Every Nostr event kind a plugin sends must pass Buzz's desktop validation
   (block/buzz-app `src-tauri/src/relay/validation.rs`, `validate_event_at`) and the relay at every Buzz version the team
-  runs. Check it there before shipping, and again when Buzz changes that file.
+  runs. Check it there before shipping, and again when Buzz changes that file. `test/send-contract.test.mjs` (in
+  `npm test`) runs every send our plugins make through a port of it (`test/buzz-validation.mjs`); a new send call must
+  be added there. `npm run outbox:check` shows what is outstanding in Buzz's outbox (macOS; Ubuntu untested).
 - **Never let your own failed sends pile up.** Buzz keeps each failed send in its outbox and refuses every send at
   256 outstanding (`src/features/relay/outbox.ts`, `MAX_PENDING`). Dismiss settled failures the plugin created
-  (`outbox.dismiss`), and stop resending what the relay refused.
+  (`outbox.dismiss`), and stop resending what the relay refused. EL Hub's outbox watch (`hub/src/outbox-watch.ts`)
+  also dismisses settled kind 30315 sends with a `d` tag under `enrichlayer.` on every machine, as a safety net, and
+  records our refused sends in its Diagnostics ("Sends Buzz refused").
 - **Cap and back off background sends** (any send no person asked for).
 - **A fix meant for everyone must reach Linux and Windows.** They get no silent update and must press Update; check
   that path, not only the Mac it was tested on.

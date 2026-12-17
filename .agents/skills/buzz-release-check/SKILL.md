@@ -103,6 +103,28 @@ git show $NEW:browser-host/relay-broker.mjs | grep -n 'writeKinds' -A20
 - Its arm in `validate_event_at` accepts our tags and content. A kind with no arm falls to `_ =>` and is refused.
 - The sizes still fit (`MESSAGE_CONTENT_BYTES`, `OUTBOX_INPUT_MAX_BYTES`, `ARTIFACT_CONTENT_BYTES`).
 
+**The send contract test.** `test/buzz-validation.mjs` ports these rules, and `test/send-contract.test.mjs` (in
+`npm test`) runs every send our plugins make, built by their own code, through the port, at every Buzz version in
+`BUZZ_VALIDATION` (1.0.12 to the newest preview: the team runs all of them). Each entry names a tag, its rule set
+(`RULE_SETS`: only where the rules for our kinds differ) and the sha256 of the file holding its checks. On every
+release:
+
+```sh
+git show $NEW:src-tauri/src/relay/validation.rs | shasum -a 256   # compare with the newest entry in BUZZ_VALIDATION
+LAST=v1.0.20-preview.10   # the newest tag in BUZZ_VALIDATION
+git diff $LAST $NEW -- src-tauri/src/relay/validation.rs src-tauri/src/relay.rs src/features/relay/outbox.ts \
+  src/features/relay/native.ts src/features/relay/messages.ts src/features/relay/membership.ts src/features/relay/budget.ts
+```
+
+- Same hash and no change the port relies on (the outbox's write kinds and the tags it adds, Buzz's message builders):
+  add `NEW` with its hash and the newest rule set to `BUZZ_VALIDATION`.
+- Otherwise read `validation.rs` at `NEW` against the port, rule by rule for every kind our plugins send. A change
+  to those rules is a new rule set in `RULE_SETS`, chosen in `validateEventAt`, with the function and tag in its
+  comment; a change elsewhere in the file keeps the rule set. Add `NEW` with its hash. Keep every older tag the team
+  still runs (ask the team which Buzz each person runs); drop one only once nobody runs it.
+- Run `npm test -- test`. A send `NEW` refuses goes into the verdict below. It goes into `KNOWN_REFUSED` (with the
+  rule sets that refuse it) only with the reason it cannot fill the outbox; the table only shrinks otherwise.
+
 Worked example (the check that broke EL Hub): EL Hub 2.1 and earlier sent kind 30315 with tags
 `[["d","enrichlayer.hub/status"]]` and JSON content. At `desktop-v1.0.16` and later, `validate_event_at` sends 30315 to
 `valid_status` (`validation.rs:151` at v1.0.19). That sets `has_general` only for a d tag equal to `general`, and

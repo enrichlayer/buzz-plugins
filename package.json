@@ -12,6 +12,7 @@
     "bump": "node scripts/bump.mjs",
     "release:tag": "node scripts/release-tag.mjs",
     "host:check": "node scripts/managed-policy.mjs host-check",
+    "outbox:check": "node scripts/outbox-check.mjs",
     "publish:enrich": "node scripts/publish-enrich.mjs",
     "export": "node scripts/export-plugin.mjs",
     "build": "node scripts/build-plugins.mjs",

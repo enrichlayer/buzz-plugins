@@ -670,7 +670,8 @@ lanes** option was removed in v1.1.0; hide a lane you do not need instead.
 ## Checks and licenses
 
 Run `npm install`, then `npm test` with Node.js 24 or later to check the entry
-points, public access defaults, the team report and the shared styles. Each
+points, public access defaults, every plugin's sends against Buzz's signing rules
+(`test/send-contract.test.mjs`) and the shared styles. Each
 plugin's tests are in its `test/` folder (`npm test -- <folder>` runs one
 plugin's), tests across plugins in `test/` at the root, and the tools' tests in
 `shared/test/` and `scripts/test/`. Every plugin embeds the same component

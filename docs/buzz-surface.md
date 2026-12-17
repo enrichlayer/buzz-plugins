@@ -5,7 +5,7 @@ it (`.agents/skills/buzz-release-check/SKILL.md`). Built by reading each plugin'
 `src/standard/`), and each Buzz path read with `git show v1.0.19:<path>` in a clone of block/buzz-app.
 
 - **Checked at:** Buzz `v1.0.19` (Dec 17, 2026). `src-tauri/src/relay/validation.rs` is identical at
-  `v1.0.20-preview.6`. Line numbers are at `v1.0.19`.
+  `v1.0.20-preview.6` and `v1.0.20-preview.10`. Line numbers are at `v1.0.19`.
 - **Status words:** *Passes* (the source says Buzz accepts it), *Refused* (the source says Buzz refuses it), *unverified*
   (not traced to the end, or defined outside block/buzz-app). Nothing here was run on a real Buzz.
 - **Not covered:** the relay server's own checks. Its source is not in block/buzz-app.
@@ -46,7 +46,19 @@ then signs it with `relay_sign` (`src-tauri/src/relay.rs:355`), which calls `val
 (`src-tauri/src/relay/validation.rs:42`). A refusal there happens after `send` returned an id: the event stays in the
 outbox as failed until someone dismisses it. The browser host's broker (`browser-host/relay-broker.mjs`) has the same
 rules (`validMessageTemplate` :643, `validStatusTemplate` in `browser-host/user-status.mjs`, write kinds :2124, 45010
-only with `artifactSupport` :2139).
+only with `artifactSupport` :2139). Before signing, the outbox adds a `client-id` tag to every input (and an `ms`
+tag to a channel row such as kind 9; `outbox.ts:1340-1341`): those tags are part of what `validate_event_at` checks.
+
+`test/send-contract.test.mjs` (in `npm test`) builds every send below with the plugin's own code and runs it through
+a port of these rules (`test/buzz-validation.mjs`, read at the tags in its `BUZZ_VALIDATION`). A send it finds refused
+must be listed in its `KNOWN_REFUSED`, and a send call it does not know fails it.
+
+Older Buzz, which teammates still run (1.0.12 to the 1.0.20 previews): `validation.rs` first appears at
+`v1.0.15-preview.11` (commit `143ea39a3`); in stable releases at `desktop-v1.0.16`. Before it, `validate_event` in
+`src-tauri/src/relay.rs` signs kinds 9, 40003 and 30315 unchecked (`desktop-v1.0.12` :479), so every **Refused** row
+below starts at those versions and nothing we send is refused only by an older Buzz. From `v1.0.16-preview.13` and
+`v1.0.18-preview.1` on, a 40003 edit may also carry `thread-title`; the outbox's write kinds and the tags it adds are
+the same at every tag from `desktop-v1.0.12`.
 
 `session.messages.send/reply/edit` and `conversation.publish` build the tags in Buzz, so their events follow Buzz's own
 shape. An agent tool's `client.publish` (`src/buzz-mcp/client.ts:225`) signs as the agent, not through `relay_sign`;
@@ -54,9 +66,9 @@ which checks apply there is unverified.
 
 | # | Plugin | Kind | Tags and content | Sent from | Buzz path | Buzz's rule at v1.0.19 | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | enrich | 30315 | `["d","enrichlayer.enrich/lookup:<key>"]`, JSON profile up to 30,000 bytes | `enrich/src/team.ts:77-83`, sent `enrich/src/team-sync.ts:109` | outbox → `relay_sign` | same as #1 | **Refused** since 1.0.16. Sharing is on by default (`enrich/src/settings.ts` `readTeamSharing`); Enrich never dismisses, so each shared lookup leaves failed outbox entries |
-| 2 | enrich | 30315 | `["d","enrichlayer.enrich/lookups"]`, JSON index | `enrich/src/team.ts:89`, sent `team-sync.ts:111` | outbox → `relay_sign` | same as #1 | **Refused**, not dismissed |
-| 3 | enrich | 30315 | `["d","enrichlayer.enrich/lookup:<key>"]`, company JSON | `enrich/src/team.ts:176-180`, sent `team-sync.ts:131` | outbox → `relay_sign` | same as #1 | **Refused**, not dismissed |
+| 1 | enrich | 30315 | `["d","enrichlayer.enrich/lookup:<key>"]`, JSON profile up to 30,000 bytes | `enrich/src/team.ts:76` `lookupEvent`, sent `enrich/src/team-sync.ts:216` | outbox → `relay_sign` | `validation.rs:151` → `valid_status` (:574): only tags d, emoji, expiration, at most 3; d must be `general` (:613); content at most 100 UTF-16 units (`STATUS_TEXT_LIMIT` :21), no newline. The outbox adds a `client-id` tag to every send (`outbox.ts:1340`), so no 30315 sent through the outbox passes, whatever its d | **Refused** since 1.0.16. Sharing is on by default (`enrich/src/settings.ts` `readTeamSharing`); Enrich dismisses its failed shares and stops sharing in that community after a refusal (`team-sync.ts` `watchShare`, `clearFailedShares`, `TEAM_SHARE_REFUSED_STORAGE`) |
+| 2 | enrich | 30315 | `["d","enrichlayer.enrich/lookups"]`, JSON index | `enrich/src/team.ts:89` `indexEvent`, sent `team-sync.ts:218` | outbox → `relay_sign` | same as #1 | **Refused**, as #1 |
+| 3 | enrich | 30315 | `["d","enrichlayer.enrich/lookup:<key>"]`, company JSON | `enrich/src/team.ts:180` `companyLookupEvent`, sent `team-sync.ts:239` | outbox → `relay_sign` | same as #1 | **Refused**, as #1 |
 | 4 | coding | 45010 | `ar`, `d`, `h`, `type`, `title`, `op=update`, `prev`, `root`, carried tags; JSON | `coding/src/questions-buzz.ts:200` (tags `questions-protocol.ts:248`) | outbox → `relay_sign` | `validation.rs:177`: `created_at` safe, content at most 256 KiB (`ARTIFACT_CONTENT_BYTES`, `crates/agent-controller/src/app_agent.rs:34`); outbox caps the whole input at 32 KiB (`OUTBOX_INPUT_MAX_BYTES`, `src/features/relay/budget.ts:1`, `outbox.ts:1269`) | Passes under 32 KiB |
 | 5 | coding | 45010 | `ar`, `d`, `h`, `type`, `title`, `op=create`, `root`; JSON | `coding/src/coding-question.ts:109` (agent tool) | `client.publish`, agent key | unverified | unverified |
 | 6 | coding | 9 | `["h",ch]`, `["e",root,"","reply"]`, `["t",plan]` or none, `["d",key]` | `coding/src/coding-question.ts:185`, `coding/src/plan.ts:265` (agent tool) | `client.publish`, agent key | if checked like `validation.rs:333`: one `reply` reference passes | unverified path; tags pass the desktop rule |
@@ -68,11 +80,11 @@ which checks apply there is unverified.
 | 12 | hub | 9 | built by Buzz | `hub/src/readiness-view.ts:74` (Setup report, a person's click) | `messages.send` | `validation.rs:280` | Passes |
 | 13 | linear | 9 | built by Buzz | `linear/src/agent-panel.ts:97` | `conversation.publish` (`src/features/conversation/service.tsx:160`) | `validation.rs:280` | Passes |
 | 14 | review | 9 | `["e",review,"","review"]`, `["e",conv,"","root"]` and `["e",conv,"","reply"]` (same id), `a`, `p`, `t` | `review/src/model.ts:282-303`, sent `review/src/workspace.ts:200` | outbox → `relay_sign` | `validation.rs:333-343`: e tags must be none, one `reply`, or `root` then a different `reply` | **Refused** (source reading): a `review` marker and root = reply |
-| 15 | review | 9 | `["e",review,"","review"]`, optional root/reply (same id), `a`, `c`, `p`, `t` | `review/src/model.ts:323-331`, sent via `decisions.ts:91` → `workspace.ts:200` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
-| 16 | review | 9 | `["e",review,"","review"]`, optional root/reply (same id) | `review/src/model.ts:343-351`, via `decisions.ts:197` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
-| 17 | review | 9 | `["e",review,"","review"]`, `a`, `c`, `t` | `review/src/discovery.ts:272-274`, sent `review/src/thread.ts:124` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
-| 18 | review | 9 | `["e",review,"","review"]`, `["e",run,"","visual-run"]`, root/reply, `feedback-action` | `review/src/visual-review/feedback.ts:84-93`, `workspace.ts:341-346` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
-| 19 | review | 9 | `["e",bundle,"","bundle"]`, optional root/reply (same id) | `review/src/bundles.ts:58-63`, via `decisions.ts:139` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
+| 15 | review | 9 | `["e",review,"","review"]`, optional root/reply (same id), `a`, `c`, `p`, `t` | `review/src/model.ts:323-331`, sent via `decisions.ts:91` → `workspace.ts:200` | outbox → `relay_sign` | same as #14 | **Refused** (source reading) |
+| 16 | review | 9 | `["e",review,"","review"]`, optional root/reply (same id) | `review/src/model.ts:343-351`, via `decisions.ts:197` | outbox → `relay_sign` | same as #14 | **Refused** (source reading) |
+| 17 | review | 9 | `["e",review,"","review"]`, `a`, `c`, `t` | `review/src/discovery.ts:272-274`, sent `review/src/thread.ts:124` | outbox → `relay_sign` | same as #14 | **Refused** (source reading) |
+| 18 | review | 9 | `["e",review,"","review"]`, `["e",run,"","visual-run"]`, root/reply, `feedback-action` | `review/src/visual-review/feedback.ts:84-93`, `workspace.ts:341-346` | outbox → `relay_sign` | same as #14 | **Refused** (source reading) |
+| 19 | review | 9 | `["e",bundle,"","bundle"]`, optional root/reply (same id) | `review/src/bundles.ts:58-63`, via `decisions.ts:139` | outbox → `relay_sign` | same as #14 | **Refused** (source reading) |
 | 20 | review | 9 | `h`, `t`, `a`, `p`, no e | `review/src/review-open.ts:64-80`, sent `review/src/channel-tools.ts:56` | outbox → `relay_sign` | `validation.rs:280` | Passes |
 | 21 | review | 9 | `["h",ch]`, `["t",marker]` | `review/src/channel-tools.ts:119` | outbox → `relay_sign` | `validation.rs:280` | Passes |
 
@@ -190,7 +202,7 @@ is read only by the postmortem skill, from a copy.
 | Limit | Value at v1.0.19 | Where | Who is near it |
 | --- | --- | --- | --- |
 | Outstanding outbox operations | 256; every send refused beyond it | `src/features/relay/outbox.ts:324` (`MAX_PENDING`), check :1272 | every plugin that sends; enrich (#1-3) and older EL Hubs leave refused 30315 events, which EL Hub's outbox watch dismisses; it warns at half (`BUZZ_MAX_PENDING` in `hub/src/outbox-watch.ts`) |
-| Outbox input size | 32 KiB for the whole input (kind, content, tags) | `src/features/relay/budget.ts:1`, `outbox.ts:1269` | enrich (`TEAM_EVENT_MAX_BYTES` 30,000, `enrich/src/team.ts:31`), coding 45010 (#6), review bundle verdicts (textarea `maxLength` 60,000, `review/src/decisions.ts`) |
+| Outbox input size | 32 KiB for the whole input (kind, content, tags) | `src/features/relay/budget.ts:1`, `outbox.ts:1269` | enrich (`TEAM_EVENT_MAX_BYTES` 30,000, `enrich/src/team.ts:31`), coding 45010 (#4), review bundle verdicts (textarea `maxLength` 60,000, `review/src/decisions.ts`) |
 | Message content | 32 KiB, not blank, one `h` tag | `src-tauri/src/relay/validation.rs:15`, :280 | all kind 9 / 40003 senders |
 | Kind 9 references | none, one `reply`, or `root` + different `reply`; e tags are 4 items with empty relay | `validation.rs:333-343` | review (#14-19) |
 | Kind 40003 tags | h, e, emoji, client-id, imeta, thread-title; one 2-item e; content trimmed | `validation.rs:305-323` | standups (Buzz builds), coding (#7) |
