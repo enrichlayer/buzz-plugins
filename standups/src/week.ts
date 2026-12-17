@@ -1,8 +1,8 @@
-// A person's standups week, Monday to Friday: the days of the viewer's current week (the week that just ended on a
-// Saturday or Sunday), each classified for the person by the roster's day rule (their profile time zone, else this
+// A person's standups week includes weekdays and any weekend days worked, each classified for the person by the roster's day rule (their profile time zone, else this
 // device's) from the standups channel's posts since that Monday. Only posts count, so a check-in made outside Buzz
 // (Control Panel's Slack check-ins) is not seen here. A check-out counts on the day of the check-in it closes
 // (pairing.ts), so one posted after midnight stays with the day before.
+import { plainMentions } from "./mentions";
 import { pairedDays, standupStamps } from "./pairing";
 import { isBlockersTitle, saysNoBlockers } from "./sections";
 import { day } from "./roster";
@@ -25,10 +25,10 @@ export type WeekDay = Readonly<{
   checkOut?: VisibleEvent | undefined;
 }>;
 
-/** The Monday to Friday dates (YYYY-MM-DD) of the week to show at now, on this device: this week, or on a weekend the one just ended. */
+/** The seven dates of the week containing now, starting on Monday in device local time. */
 export function weekDates(now: Date): string[] {
   const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7, 12);
-  return [0, 1, 2, 3, 4].map((offset) => day(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset, 12)));
+  return [0, 1, 2, 3, 4, 5, 6].map((offset) => day(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset, 12)));
 }
 
 /** Unix seconds to read the week's posts from: that Monday's start here, less 26 hours for people up to a day ahead. */
@@ -38,9 +38,9 @@ export function weekSince(now: Date): number {
 }
 
 /** The week's name, for example "Dec 1 to 5", or "Nov 29 to Dec 3" across a month. */
-export function weekName(dates: readonly string[]): string {
+export function weekName(dates: readonly string[], latestActivity?: string): string {
   const at = (date: string) => { const [y, m, d] = date.split("-").map(Number); return new Date(y, m - 1, d, 12); };
-  const first = at(dates[0]), last = at(dates[4]);
+  const first = at(dates[0]), last = at(latestActivity && latestActivity > dates[4] ? latestActivity : dates[4]);
   const end = first.getMonth() === last.getMonth() ? String(last.getDate()) : last.toLocaleDateString([], { month: "short", day: "numeric" });
   return first.toLocaleDateString([], { month: "short", day: "numeric" }) + " to " + end;
 }
@@ -56,20 +56,22 @@ export function personWeek(roots: ReadonlyMap<string, VisibleEvent>, keys: reado
   const knownFrom = readFrom ? day(readFrom, tz) : undefined;
   const mine = standupStamps(roots.values(), keys, dailyId);
   const counted = pairedDays(mine, (time) => day(time, tz));
-  return dates.map((date) => {
+  return dates.map((date): WeekDay => {
     let standup: VisibleEvent | undefined, checkOut: VisibleEvent | undefined, blocker = "";
     for (const post of mine) {
       if (counted.get(post) !== date) continue;
       if (post.checkOut) checkOut = post.event;
       else standup ??= post.event;
-      const answer = post.parts?.find((p) => isBlockersTitle(p.title))?.lines.join(" ").trim();
+      // Read as text, so a mention shows as its "@Name" (mentions.ts).
+      const written = post.parts?.find((p) => isBlockersTitle(p.title))?.lines.join(" ").trim();
+      const answer = written && plainMentions(written);
       if (answer) blocker = saysNoBlockers(answer) ? "" : answer.slice(0, 400);
     }
     const checked = !!standup || (!!ownCheckIn && day(ownCheckIn, tz) === date);
     const state: DayState = checked ? "in" : date > today ? "future" : knownFrom && date <= knownFrom ? "unknown"
       : date === today ? "open" : "missed";
     return { date, state, blocker, standup, checkOut };
-  });
+  }).filter((entry, index) => index < 5 || entry.state === "in");
 }
 
 /** Days checked in, of the days so far that the read covers. */

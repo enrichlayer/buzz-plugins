@@ -3,6 +3,7 @@
 // elsewhere it is the channel's members, each on their own local day. Either way the last 27 hours of the channel's
 // posts give each person's check-in, check-out and latest blocker, refreshed every minute and when a message arrives.
 // A check-out counts only with the check-in it closes (pairing.ts), so one made after midnight is not the new day's.
+import { plainMentions } from "./mentions";
 import { isObject, parseJson } from "./standard/json";
 import { closes, pairedDays, standupStamps } from "./pairing";
 import { eventTag, eventTags, isBlockersTitle, saysNoBlockers } from "./sections";
@@ -148,7 +149,9 @@ export function rosterHook(ctx: HostContext, ownPosts: OwnPosts) {
           if (!checkIn || time < checkIn.time) checkIn = { id: event.id, time };
         }
         // A check-out's Blockers answer counts like a check-in's: the latest one is the person's blocker.
-        const answer = post.parts?.find(p=>isBlockersTitle(p.title))?.lines.join(" ").trim();
+        // Read as text, so a mention shows as its "@Name" (mentions.ts).
+        const written = post.parts?.find(p=>isBlockersTitle(p.title))?.lines.join(" ").trim();
+        const answer = written && plainMentions(written);
         if (answer && event.created_at >= blockerTs) {
           blockerTs = event.created_at;
           blocker = saysNoBlockers(answer) ? "" : answer.slice(0,400);

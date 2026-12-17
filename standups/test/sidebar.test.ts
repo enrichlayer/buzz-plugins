@@ -439,6 +439,8 @@ test("Plugins -> Standups review page (id: 'review', primary: true): read-only T
       content: "**Checked out**\n\n**Today**\nShipped EL Hub 2.0\n\n**Blockers**\nNone",
       tags: [["h", DAILY]],
     },
+    { id: "sun-in", pubkey: "pk-coop", kind: 9, created_at: ts(2026, 11, 13, 10, 0),
+      content: "**Today**\nSunday deployment", tags: [["h", DAILY]] },
     // This week (Mon Dec 14, 2026)
     {
       id: "w0-in",
@@ -497,6 +499,8 @@ test("Plugins -> Standups review page (id: 'review', primary: true): read-only T
   assert.match(text, /Build EL Hub 2\.0/);
   assert.match(text, /Shipped EL Hub 2\.0/);
   assert.match(text, /Design Hub tracks/);
+  assert.match(text, /Dec 7 to 13/);
+  assert.match(text, /Sunday deployment/);
 
   await view.unmount();
 });

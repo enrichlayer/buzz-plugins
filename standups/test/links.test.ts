@@ -256,3 +256,15 @@ test("the check-in dialog posts what the person typed, links as written", async 
   assert.deepEqual(sent, [[DAILY, "**Today**\n" + typed + "\n\n**Blockers**\nNone"]]);
   await view.unmount();
 });
+
+test("a mention in the card is a link to a message for that person, since the card's Markdown draws no mention", async () => {
+  const ANN = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
+  const ANN_NPUB = "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6";
+  const to = "(buzz://dm/new?to=" + ANN + ")";
+  await shows("Working with [@Ann Lee](nostr:" + ANN_NPUB + ") today", "Working with [@Ann Lee]" + to + " today");
+  // The label is kept as written (its escapes too), twice is twice, and it sits beside a shortened link.
+  await shows("- [@A\\.Lee](nostr:" + ANN_NPUB + ") and [@Ann Lee](nostr:" + ANN_NPUB + ") on " + ISSUE,
+    "- [@A\\.Lee]" + to + " and [@Ann Lee]" + to + " on [GRO-2993](" + ISSUE + ")");
+  // Not a key Buzz could address, or not a mention link: left as written.
+  for (const text of ["[@Ann](nostr:npub1" + "q".repeat(58) + ")", "@Ann Lee, no link", "[@Ann](https://example.com/ann)"]) await shows(text, text);
+});

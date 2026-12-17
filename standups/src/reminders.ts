@@ -254,7 +254,7 @@ export function registerStandupSettings({
         onCheckedChange: (checked) => reminders.set({ enabled: checked }),
       }),
       h(uiControls.Switch, {
-        label: "Monday through Friday only",
+        label: "Show reminders on weekdays only",
         checked: settings.weekdaysOnly,
         disabled: !settings.enabled,
         onCheckedChange: (checked) => reminders.set({ weekdaysOnly: checked }),

@@ -97,7 +97,7 @@ function dayWords(d: WeekDay, tz: string | undefined) {
 }
 function weekWords(dates: readonly string[], days: readonly WeekDay[], tz: string | undefined) {
   const { checked, of } = weekCount(days);
-  return "This week, " + weekName(dates) + ": " + checked + " of " + of + " days. " +
+  return "This week, " + weekName(dates, days.at(-1)?.date) + ": " + checked + " of " + of + " days. " +
     days.map((d) => dayWords(d, tz)).join("; ") + "." +
     (days.some((d) => d.state === "unknown") ? " Earlier days unknown." : "");
 }
@@ -161,14 +161,14 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
     return read;
   }
 
-  /** A person's week as the hover card draws it: the week's name and count, then Mon to Fri with icons. */
+  /** A person's week as the hover card draws it: the week's name and count, then the displayed days with icons. */
   const icon = (path: string, className: string) => h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2,
     strokeLinecap: "round", strokeLinejoin: "round", className, "aria-hidden": true }, h("path", { d: path }));
   type WeekCardProps = { dates: readonly string[]; days: readonly WeekDay[] | null; outsideNote: boolean; tz: string | undefined; channelId: string;
     place: Readonly<{ top: number; above: boolean }>; reveal: (messageId: string) => void; keep: () => void; release: () => void; leave: (event: FocusEvent<HTMLElement>) => void;
     close: (event: KeyboardEvent<HTMLElement>) => void };
   /**
-   * A person's week as the hover card draws it: the week's name and count, then Mon to Fri, each with its check-in mark
+   * A person's week as the hover card draws it: the week's name and count, then the displayed days, each with its check-in mark
    * and its check-out mark. A day's check-in and check-out are links that reveal that message in the channel.
    */
   function WeekCard({ dates, days, outsideNote, tz, channelId, place, reveal: show, keep, release, leave, close }: WeekCardProps) {
@@ -181,7 +181,7 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
       } }, mark);
     return h("div", { className: "el-today-week" + (place.above ? " el-today-week-above" : ""), style: { top: place.top }, role: "group",
       "aria-label": "This week", onMouseEnter: keep, onMouseLeave: release, onBlur: leave, onKeyDown: close },
-      h("p", { className: "el-today-week-head" }, h("strong", null, weekName(dates)), count ? " · " + count.checked + " of " + count.of + " days" : null),
+      h("p", { className: "el-today-week-head" }, h("strong", null, weekName(dates, days?.at(-1)?.date)), count ? " · " + count.checked + " of " + count.of + " days" : null),
       days ? h("ol", { className: "el-today-days" },
         h("li", { key: "legend", className: "el-today-days-legend", "aria-hidden": true }, h("span", null, "\u00a0"), h("span", null, "In"), h("span", null, "Out")),
         days.map((d) => {
@@ -282,7 +282,7 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
       h("header", { className: "el-today-head el-today-person" },
         h(Avatar, { key: "avatar:" + (picture ?? ""), name: row.name, src: picture }),
         h("div", null, h("h2", null, row.name, row === roster.mine && " (you)"),
-          h("p", null, weekName(dates) + " · " + checked + " of " + of + " days"))),
+          h("p", null, weekName(dates, days.at(-1)?.date) + " · " + checked + " of " + of + " days"))),
       openError && h("p", { role: "alert", className: "el-today-status" }, openError),
       h("ol", { className: "el-today-person-days" }, [...days].reverse().filter((d) => d.state !== "future").map((d) =>
         h("li", { key: d.date, "data-el-state": d.state },
