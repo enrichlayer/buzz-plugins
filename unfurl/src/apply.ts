@@ -18,6 +18,7 @@ import { CARD_CSS, CLOSE_CSS, LINK_CSS, SETTINGS_CSS } from "./styles";
 import type { StoreStorage } from "./types";
 import { postId } from "./x";
 import { createVideos, youtubeId } from "./youtube";
+import { createBrokerClient } from "./broker";
 
 /** Defined by plugin.js's generated version block (VERSIONING.md), which the build puts above this code. */
 declare function announceVersion(): void;
@@ -58,8 +59,10 @@ export function apply(ctx: Context): void {
   }
 
   const videos = createVideos(() => ctx.host);
+  const broker = createBrokerClient(() => ctx.host);
+  broker.refreshHosts().catch(() => {});
   const SmallCard = smallCardUi(ctx);
-  const { PostCard, VideoCard, useHeldImage } = createCards({ createElement, useEffect, useRef, useState }, runtime, videos, buttonUi(ctx), SmallCard);
+  const { PostCard, VideoCard, BrokerCard, useHeldImage } = createCards({ createElement, useEffect, useRef, useState }, runtime, videos, buttonUi(ctx), SmallCard, broker);
   const h = createElement;
 
   const windowEvents = typeof globalThis.window?.addEventListener === "function" ? globalThis.window : null;
@@ -135,6 +138,22 @@ export function apply(ctx: Context): void {
       const { isHidden, close } = useClose(url, messageId, dismiss);
       const id = youtubeId(url);
       return id && !quietHere && !isHidden ? h(VideoCard, { key: id, id, url, open, close, size, dismiss }) : null;
+    },
+  });
+
+  // Authenticated unfurl broker: resolves links matching the user's locally configured host patterns
+  // through the optional `enrichlayer-unfurl-broker` helper (zero hardcoded org hosts or tokens).
+  linkPreviews(ctx).registerLinkPreview({
+    id: "authenticated-broker",
+    title: "Authenticated link previews",
+    order: -5,
+    matches: url => broker.matches(url),
+    rail: true,
+    sizes: () => ({ small: true, prefer: "small" }),
+    component({ url, open, messageId, dismiss, size }) {
+      const quietHere = useQuiet();
+      const { isHidden, close } = useClose(url, messageId, dismiss);
+      return broker.matches(url) && !quietHere && !isHidden ? h(BrokerCard, { key: url, url, open, close, size, dismiss }) : null;
     },
   });
 

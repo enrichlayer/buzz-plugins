@@ -148,7 +148,7 @@ navigation conversation`; standups `react conversation pages relay navigation ho
 | host | `request` | deck enrich hub linear review unfurl | `src/features/host/service.ts:409`, provided :582 |
 | host | `requestBytes`, `readPage` | unfurl | `host/service.ts:426`, `:434` |
 | host | `runCommand` | deck hub (`uname -m`) standups | `host/service.ts:327` |
-| host | `spawn` | deck hub (`apply-updates`) linear review | `host/service.ts:330` |
+| host | `spawn` | deck hub (`apply-updates`) linear review unfurl (`unfurl-broker`) | `host/service.ts:330` |
 | host | `resolveDirectory` | review | `host/service.ts:397` |
 | host | `writeClipboardText` | enrich | `host/service.ts:462` |
 | agents | `addTool` | coding enrich linear | `src/features/agents/service.ts:2544`, provided :1040 |

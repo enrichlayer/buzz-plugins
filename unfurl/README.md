@@ -80,17 +80,86 @@ nothing changes for anyone until they switch a channel. A change applies at once
 - `https://pbs.twimg.com`: the small photos and video thumbnails a post card shows.
 - `publicPages`: to read video, product and public web titles. Buzz fetches the page without cookies.
 - `publicImages`: to read a post's photos and video, product and web thumbnails.
+- `processes`: `unfurl-broker` starts the optional local helper `enrichlayer-unfurl-broker`, which previews links behind a sign-in through a broker the person configured. The plugin holds no organization's hosts and no credentials.
 
 The plugin uses these Buzz services (`inject` in `src/index.ts`):
 
 - `react`: to draw the cards, the short links and the Settings card.
 - `conversation`: to register the cards as link previews and the short names as link renderers.
-- `host`: to make the requests above.
+- `host`: to make the requests above, and to start the optional helper.
 - `navigation`: to know which channel a window has open, so its cards can stay quiet.
 - `relay`: to read your channels and their names, for the Settings list and the team default.
 - `settingsCards`: to add the Settings card.
 
 It also uses Buzz's own switch from its optional `ui` service, where Buzz has it.
+
+### Authenticated unfurl brokers (optional, for internal/SSO links)
+
+Any organization can preview its own Cloudflare Access or SSO-protected links (CRM deals, internal docs, dashboards) without placing credentials inside Buzz Desktop:
+
+1. Put `helpers/unfurl-broker/broker.mjs` on Buzz's executable search path as `enrichlayer-unfurl-broker` (`chmod +x`; it needs Node 18 or later).
+2. Create `~/.config/el-unfurl/brokers.json` and make it private (`chmod 600`). `EL_UNFURL_BROKERS_CONFIG` names another file.
+   ```json
+   {
+     "brokers": [
+       {
+         "name": "Internal Apps",
+         "hostPatterns": ["*.yourcompany.internal"],
+         "brokerUrl": "https://unfurl.yourcompany.com/api/unfurl",
+         "tokenEnv": "YOUR_UNFURL_BROKER_TOKEN"
+       }
+     ]
+   }
+   ```
+3. Your broker endpoint (contract `el-unfurl-broker/v1`) accepts `POST <brokerUrl>` with `{ "url": "https://..." }`, enforces its own authentication and host allowlist server-side, and returns `{ "title": "...", "subtitle": "...", "provider": "...", "badge": "...", "url": "https://..." }`, or `{ "error": "...", "message": "..." }` for a link it will not preview.
+
+`hostPatterns` are exact hosts (`crm.example.com`) or `*.example.com`, which matches any host ending in `.example.com` and nothing else: not `example.com`, not `evilexample.com`, not `x.example.com.evil.test`.
+
+#### Credentials
+
+A rule authenticates with a bearer token, with named request headers, or with both. Each value comes from an environment variable or from the config file:
+
+| What | From an environment variable | Kept in the config file |
+| --- | --- | --- |
+| `Authorization: Bearer <token>` | `"tokenEnv": "VAR"` | `"token": "..."` |
+| A named header | `"headers": { "<Name>": { "env": "VAR" } }` | `"headers": { "<Name>": { "value": "..." } }` |
+
+Buzz Desktop started from the Dock does not see variables set in a shell profile, so a value kept in the file is the dependable choice there. The helper uses a value from the file only while nobody else can read the file (`chmod 600`).
+
+A header name is letters, digits and hyphens. Headers that belong to the request or change where it goes are refused, and a rule that lists one is skipped whole: `Host`, `Cookie`, `Authorization` (use `token`), `Content-Length`, `Content-Type`, `Accept`, `Origin`, `Referer`, `User-Agent`, `Connection`, `Transfer-Encoding`, `Upgrade`, `Forwarded`, `Via`, and any `Proxy-`, `Sec-` or `X-Forwarded-` header. At most 8 headers per rule.
+
+#### Example: a broker behind Cloudflare Access
+
+Links on `*.wip.enrichlayer.com` are previewed by Control Panel's broker, which sits behind Cloudflare Access. Each person uses their own Control Panel personal access token (its client ID and secret); there is no shared credential and no Access bypass.
+
+```json
+{
+  "brokers": [
+    {
+      "name": "Control Panel",
+      "hostPatterns": ["*.wip.enrichlayer.com"],
+      "brokerUrl": "https://cp.enrichlayer.com/api/unfurl",
+      "headers": {
+        "CF-Access-Client-Id": { "value": "<your PAT's client ID>" },
+        "CF-Access-Client-Secret": { "value": "<your PAT's client secret>" }
+      }
+    }
+  ]
+}
+```
+
+With environment variables instead: `"CF-Access-Client-Id": { "env": "CP_ACCESS_CLIENT_ID" }, "CF-Access-Client-Secret": { "env": "CP_ACCESS_CLIENT_SECRET" }`.
+
+#### Checking a setup
+
+- `enrichlayer-unfurl-broker check` lists each rule's name, host patterns, broker host, header names and what is still missing. It never prints a value.
+- `enrichlayer-unfurl-broker unfurl <https-url>` prints `{ "card": { ... } }`, or `{ "card": null, "error": "...", "message": "..." }`: `not-configured` (a value is missing; the message names the header or variable), `no-broker` (no rule matches the link's host), `broker-refused` (the broker answered with an error or no preview) or `broker-unreachable` (no answer, a redirect, or not JSON).
+
+#### What is sent where
+
+- Credentials are read only by the helper. They never enter Buzz Desktop, the plugin or `localStorage`, and are never printed or put in an error.
+- They are sent only to the rule's `brokerUrl`, which must be `https://`, and only for a link whose host matches the rule. A redirect is never followed, so a credential never reaches another address. Nothing is sent while a configured value is missing.
+- The plugin learns only the host patterns and, per link, the preview's title, subtitle, provider, badge and address. Without the helper or a matching rule, nothing is fetched.
 
 ## What it stores and shares
 

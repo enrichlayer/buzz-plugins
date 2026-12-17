@@ -50,9 +50,9 @@
       "hash": "827fb83bc6a1e83e"
     },
     "enrichlayer.unfurl": {
-      "version": "1.9.0",
+      "version": "2.0.0",
       "legacy": 13,
-      "hash": "4040fc76e9456ed9"
+      "hash": "5bf115af73f220e4"
     }
   }
 }

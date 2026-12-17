@@ -77,7 +77,7 @@ test("YouTube links get el-unfurl's card, in Buzz's preview rail at Buzz's small
   assert.equal(youtube.matches("https://example.com/watch?v=" + ID), false);
   assert.equal(youtube.rail, true);
   assert.deepEqual(present(youtube.sizes)(LINK), { small: true, prefer: "small" });
-  assert.deepEqual(Object.keys(renderers).sort(), ["linear-no-card", "twitter", "youtube"], "no card for any other page: those are Buzz's own");
+  assert.deepEqual(Object.keys(renderers).sort(), ["authenticated-broker", "linear-no-card", "twitter", "youtube"], "no card for any other page unless a user configures an authenticated broker");
 });
 
 test("the card is its final shape in the first frame: the title replaces a placeholder line, nothing is added or removed", async (t) => {
