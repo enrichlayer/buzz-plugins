@@ -14,5 +14,9 @@
   {
     "plugin": "enrichlayer.hub",
     "version": "2.0.0"
+  },
+  {
+    "plugin": "enrichlayer.helpful",
+    "version": "1.0.0"
   }
 ]

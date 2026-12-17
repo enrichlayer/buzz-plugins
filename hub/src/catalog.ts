@@ -24,6 +24,7 @@ export const CATALOG: CatalogEntry[] = [
   team("enrichlayer.review", "Reviews", "Read diffs with Git or JJ. The optional enrichlayer-review-provider helper reads hosted code and posts to enabled MRs or PRs.", "review", true),
   team("enrichlayer.alerts", "Grafana Alerts", "For responders with private channel access. Claim incidents with ordinary Buzz thread replies.", "alerts", false),
   team("enrichlayer.enrich", "Enrich Layer", "Look up people by work email or profile URL, and companies by name or website, with your own Enrich Layer key; your Buzz agent can too.", "enrich", false),
+  team("enrichlayer.helpful", "Answer ratings", "Rate an agent's answer from 1 to 5 stars. Needs the buzz-answer-ratings helper and your community's own rating service.", "helpful", false),
   team("enrichlayer.standups", "Standups", "Daily updates. Runs the read-only enrichlayer-standups Control Panel helper for Vertical Int.", "standups", true),
   team("enrichlayer.unfurl", "el-unfurl", "Preview public X and Twitter links. X sees your IP address and the post IDs you view.", "unfurl", true),
   team("enrichlayer.deck", "Operator", "Monitor agents and dispatch work. Requires team services and local programs.", "deck", true),

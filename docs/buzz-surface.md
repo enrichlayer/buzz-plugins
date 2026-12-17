@@ -138,7 +138,7 @@ navigation conversation`; standups `react conversation pages relay navigation ho
 | session | `outbox.dismiss` | hub (`hub/src/outbox-watch.ts` `dismissSettled`, the outbox watch's sweep) enrich (`enrich/src/team-sync.ts:92`) | `outbox.ts:164`, impl :1728 |
 | agent tool client | `publish`, `query`, `pubkey`, `signal`; ToolContext | coding | `src/buzz-mcp/client.ts:225` (publish), context :263 (from `shared/standard/host.ts` comments) |
 | conversation | `registerMessage` | alerts annotations coding deck review | `src/features/conversation/service.tsx:114`, provided :323 |
-| conversation | `registerAccessory`, `registerTool` | accessory: coding enrich review; tool: coding | `service.tsx:119`, `:121` |
+| conversation | `registerAccessory`, `registerTool` | accessory: coding enrich helpful review; tool: coding | `service.tsx:119`, `:121` |
 | conversation | `registerInline`, `registerLink`, `registerLinkPreview` | inline: linear; link: enrich unfurl; preview: unfurl | `service.tsx:131`, `:133`, `:136` |
 | conversation | `publish` | linear | `service.tsx:160` |
 | conversation | `ui.Markdown`, `ui.SmallCard`, `ui.Workspace` | Markdown: standups; SmallCard: unfurl; Workspace: alerts linear standups | `service.tsx:176`, `:198`, `:209` (Workspace is optional) |
@@ -147,7 +147,7 @@ navigation conversation`; standups `react conversation pages relay navigation ho
 | navigation | `open`, `snapshot` | open: alerts coding deck hub linear provision standups; snapshot: enrich | `src/features/navigation/controller.ts:93`, `:91`; provided `src/features/navigation/service.ts:94` |
 | host | `request` | deck enrich hub linear review unfurl | `src/features/host/service.ts:409`, provided :582 |
 | host | `requestBytes`, `readPage` | unfurl | `host/service.ts:426`, `:434` |
-| host | `runCommand` | deck hub (`uname -m`) standups | `host/service.ts:327` |
+| host | `runCommand` | deck helpful (with input on stdin: `maxInputBytes`, 5 s limit in `src-tauri/src/host_command.rs`) hub (`uname -m`) standups | `host/service.ts:327` |
 | host | `spawn` | deck hub (`apply-updates`) linear review | `host/service.ts:330` |
 | host | `resolveDirectory` | review | `host/service.ts:397` |
 | host | `writeClipboardText` | enrich | `host/service.ts:462` |
