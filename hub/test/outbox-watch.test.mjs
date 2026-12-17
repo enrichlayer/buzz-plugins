@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import {
   BUZZ_MAX_PENDING, CATALOG, OUTBOX_REFUSALS_KEY, OUTBOX_REFUSALS_MAX, OUTBOX_SWEEP_DEBOUNCE_MS, OUTBOX_SWEEP_MS, OUTBOX_WARN_AT, STATUS_D, STATUS_KIND,
-  TRACK_KEY, apply, clearHiddenSends, outboxWatchLines, readRefusals, recordRefusals, refusalsIn,
+  TRACK_KEY, apply, clearHiddenSends, outboxFullText, outboxTotals, outboxWatchLines, readRefusals, recordRefusals, refusalsIn,
 } from "../plugin.js";
 import { announced, fakeReact, find, mount, render, statefulReact, text } from "./test-helpers.mjs";
 
@@ -32,22 +32,32 @@ function fakeOutbox(items) {
   return o;
 }
 
-/** apply() with this outbox, mock timers, a Map storage and Buzz's notifications; `track` sets the release role. */
-function start(t, outbox, { track, store = announced() } = {}) {
+/**
+ * apply() with this outbox, mock timers, a Map storage and Buzz's notifications; `track` sets the release role. Options
+ * replace a piece: `session` (the whole relay session, undefined for none), `submit`, `storage`, `navigator`.
+ */
+function start(t, outbox, { track, store = announced(), session = { viewer, relayAuthor, outbox, read: async () => [] }, submit, storage, navigator: nav, services: extra = {} } = {}) {
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
   if (track) store.set(TRACK_KEY, track);
-  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+  globalThis.localStorage = storage ?? { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+  const savedNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  if (nav) Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true, writable: true });
   const notes = [];
-  const session = { viewer, relayAuthor, outbox, read: async () => [] };
   const cleanups = [];
   const services = {
     pluginInstaller: { getInstallationStatus: () => "installed", subscribeInstallationStatus: () => () => {} },
     relay: { snapshot: () => ({ status: "ready", session }), subscribe: () => () => {} },
-    notifications: { register: () => ({ submit: async (n) => { notes.push(n); return true; } }) },
+    notifications: { register: () => ({ submit: submit ?? (async (n) => { notes.push(n); return true; }) }) },
+    ...extra,
   };
   const pages = [];
   apply({ react: fakeReact, reflect: { get: (n) => services[n] }, pages: { register: (p) => pages.push(p) }, effect: (fn) => { cleanups.push(fn()); } });
-  t.after(() => { cleanups.forEach((c) => c?.()); mock.timers.reset(); delete globalThis.localStorage; });
+  t.after(() => {
+    cleanups.forEach((c) => c?.());
+    mock.timers.reset();
+    delete globalThis.localStorage;
+    if (nav && savedNav) Object.defineProperty(globalThis, "navigator", savedNav);
+  });
   return { notes, store, pages };
 }
 
@@ -62,6 +72,18 @@ test("the sweep dismisses only our settled kind 30315 sends; a person's failed m
     chat("g", "failed", [["h", "c".repeat(64)], ["e", "9".repeat(64), "", "review"]]),
     { event: { id: "h", kind: 30078, tags: [["d", "enrichlayer.hub/other"]] }, delivery: "failed" },
     status("i", "elsewhere.enrichlayer.x", "failed"),
+    // Entries the watch cannot classify are never dismissed: a delivery state Buzz may add later, a refused flag
+    // without a settled state, tags that are not a list, an event without an id or kind, no event, not an object.
+    status("j", STATUS_D, "parked", { error: "x" }),
+    status("k", STATUS_D, "sending", { refused: true }),
+    { event: { id: "l", kind: STATUS_KIND, tags: "d=enrichlayer.hub/status" }, delivery: "failed" },
+    { event: { id: "m", kind: STATUS_KIND, tags: [{ 0: "d", 1: STATUS_D }] }, delivery: "failed" },
+    { event: { kind: STATUS_KIND, tags: [["d", STATUS_D]] }, delivery: "failed" },
+    { event: { id: "", kind: STATUS_KIND, tags: [["d", STATUS_D]] }, delivery: "failed" },
+    { event: { id: "n", kind: "30315", tags: [["d", STATUS_D]] }, delivery: "failed" },
+    { delivery: "failed" },
+    null, "x", 7,
+    status("o", STATUS_D, undefined),
   ];
   const outbox = fakeOutbox(items);
   assert.equal(clearHiddenSends(outbox), 3);
@@ -202,4 +224,156 @@ test("nothing throws without an outbox or when its snapshot throws", async (t) =
   await settle();
   mock.timers.tick(OUTBOX_SWEEP_MS);
   await settle();
+});
+
+// ---- Machines we cannot see: every Buzz shape, every missing piece, Ubuntu ----
+
+/** Collects unhandled rejections during a test: a dismissal or notification that rejects must be caught. */
+function rejections(t) {
+  const seen = [];
+  const on = (reason) => seen.push(reason);
+  process.on("unhandledRejection", on);
+  t.after(() => process.off("unhandledRejection", on));
+  return seen;
+}
+
+/**
+ * An outbox entry as Buzz builds it (outbox.ts OutgoingEvent, frozen). From 1.0.12 to 1.0.19-preview.1: event, signed,
+ * recovery, acknowledged, guarded, held, delivery, error, refused. From 1.0.19-preview.2 (to 1.0.20-preview.10): the
+ * same and `waits`.
+ */
+const BUZZ_SHAPES = {
+  "1.0.12 to 1.0.19-preview.1": (event, delivery, extra = {}) => Object.freeze({ event: Object.freeze({ pubkey: viewer, created_at: NOW / 1000, content: "{}", ...event }), signed: undefined, recovery: undefined, guarded: false, delivery, error: undefined, refused: undefined, ...extra }),
+  "1.0.19-preview.2 to 1.0.20-preview.10": (event, delivery, extra = {}) => Object.freeze({ event: Object.freeze({ pubkey: viewer, created_at: NOW / 1000, content: "{}", ...event }), signed: undefined, recovery: undefined, guarded: false, waits: undefined, delivery, error: undefined, refused: undefined, ...extra }),
+};
+
+for (const [range, entry] of Object.entries(BUZZ_SHAPES)) {
+  test(`Buzz ${range}: the watch dismisses only our settled sends and records the refusal`, async (t) => {
+    const seen = rejections(t);
+    const outbox = fakeOutbox([
+      entry({ id: "a", kind: STATUS_KIND, tags: [["d", STATUS_D]] }, "failed", { error: "Status rejected", refused: true }),
+      entry({ id: "b", kind: STATUS_KIND, tags: [["d", "enrichlayer.enrich/lookup:x"]] }, "unknown"),
+      entry({ id: "c", kind: STATUS_KIND, tags: [["d", STATUS_D]] }, "sending"),
+      entry({ id: "d", kind: 9, tags: [["h", "c".repeat(64)]], content: "hi" }, "failed", { error: "Message rejected" }),
+      entry({ id: "e", kind: STATUS_KIND, tags: [["d", "general"]] }, "failed"),
+    ]);
+    const { store, notes } = start(t, outbox);
+    await settle();
+    assert.deepEqual(outbox.dismissed, ["a", "b"]);
+    assert.deepEqual(readRefusals(store.get(OUTBOX_REFUSALS_KEY), SCOPE).map((r) => [r.id, r.delivery, r.error]), [["a", "refused", "Status rejected"]]);
+    assert.deepEqual(notes, []);
+    assert.deepEqual(seen, []);
+  });
+}
+
+test("no outbox, no session, a relay that throws, a snapshot that is not a list: quiet and harmless", async (t) => {
+  const seen = rejections(t);
+  const cases = [
+    { session: undefined },
+    { session: { viewer, relayAuthor } },
+    { session: { viewer, relayAuthor, get outbox() { throw new Error("gone"); } } },
+    { session: { viewer, relayAuthor, outbox: "outbox" } },
+    { services: { relay: { snapshot: () => { throw new Error("no relay"); }, subscribe: () => { throw new Error("no"); } } } },
+    { services: { relay: undefined } },
+    ...[null, undefined, {}, "x", 3, { length: 2, 0: {}, 1: {} }].map((value) => ({ outbox: { snapshot: () => value, subscribe: () => undefined, dismiss: async () => { throw new Error("must not be asked"); } } })),
+    { outbox: { snapshot: "not a function", subscribe: "nor this", dismiss: "nor this" } },
+  ];
+  for (const [i, c] of cases.entries()) {
+    await t.test(`case ${i}`, async (st) => {
+      const notes = [];
+      const { pages } = start(st, c.outbox, { ...("session" in c ? { session: c.session } : {}), services: c.services ?? {}, submit: async (n) => { notes.push(n); return true; } });
+      await settle();
+      for (let j = 0; j < 3; j++) { mock.timers.tick(OUTBOX_SWEEP_MS); await settle(); }
+      assert.deepEqual(notes, [], "no notification");
+      // The page itself reads the relay elsewhere (the setup report); with a working relay the notice stays away.
+      if (c.services) return;
+      const main = pages.find((p) => p.id === "main");
+      assert.equal(find(render(fakeReact.createElement(main.component, {})), (n) => n.props?.["data-el-section"] === "outbox").length, 0, "no notice");
+    });
+  }
+  assert.deepEqual(seen, []);
+});
+
+test("an outbox without dismiss, or whose dismiss rejects, throws or returns no promise: nothing breaks and nothing is asked twice", async (t) => {
+  const seen = rejections(t);
+  const ours = () => [status("a", STATUS_D, "failed", { error: "Status rejected" }), status("b", "enrichlayer.enrich/lookups", "unknown")];
+  // Without dismiss: the record still keeps the refusal, nothing is removed.
+  await t.test("without dismiss", async (st) => {
+    const bare = { items: ours(), snapshot() { return this.items; }, subscribe: () => () => {} };
+    const { store } = start(st, bare);
+    await settle();
+    assert.equal(bare.items.length, 2);
+    assert.equal(readRefusals(store.get(OUTBOX_REFUSALS_KEY), SCOPE).length, 1, "the refusal is still recorded");
+  });
+  const dismissals = { rejects: async () => { throw new Error("refused"); }, throws: () => { throw new Error("sync"); }, "returns nothing": () => undefined, "returns a number": () => 42 };
+  for (const [name, dismiss] of Object.entries(dismissals)) {
+    await t.test(`dismiss ${name}`, async (st) => {
+      const calls = [];
+      let listener;
+      const outbox = { items: ours(), snapshot() { return this.items; }, subscribe: (fn) => { listener = fn; }, dismiss: (id) => { calls.push(id); return dismiss(id); } };
+      start(st, outbox);
+      await settle();
+      // Buzz notifies a change for every refused dismissal; the watch neither loops nor asks again.
+      for (let i = 0; i < 5; i++) { listener?.(); mock.timers.tick(OUTBOX_SWEEP_DEBOUNCE_MS); await settle(); }
+      mock.timers.tick(OUTBOX_SWEEP_MS);
+      await settle();
+      assert.deepEqual(calls, ["a", "b"], "each entry asked once in this window");
+    });
+  }
+  assert.deepEqual(seen, []);
+});
+
+test("notifications that are missing, refused or throwing, and storage that refuses writes: still at most once a day", async (t) => {
+  const seen = rejections(t);
+  const many = () => Array.from({ length: OUTBOX_WARN_AT }, (_, i) => chat(`m${i}`, "failed"));
+  await t.test("no notifications service: the page notice still shows", async (st) => {
+    const { pages } = start(st, fakeOutbox(many()), { services: { notifications: undefined } });
+    await settle();
+    const main = pages.find((p) => p.id === "main");
+    assert.equal(find(render(fakeReact.createElement(main.component, {})), (n) => n.props?.["data-el-section"] === "outbox").length, 1);
+  });
+  const submits = { "refused": async () => false, "rejecting": async () => { throw new Error("no"); }, "throwing": () => { throw new Error("sync"); } };
+  for (const [name, submit] of Object.entries(submits)) {
+    await t.test(`a ${name} notification with storage that refuses everything`, async (st) => {
+      let calls = 0;
+      const outbox = fakeOutbox(many());
+      const blocked = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); }, removeItem: () => {} };
+      start(st, outbox, { submit: (n) => { calls++; return submit(n); }, storage: blocked });
+      await settle();
+      for (let i = 0; i < 8; i++) { outbox.change([...outbox.items]); mock.timers.tick(OUTBOX_SWEEP_MS); await settle(); }
+      assert.equal(calls, 1, "tried once that day, whatever came back");
+    });
+  }
+  assert.deepEqual(seen, []);
+});
+
+test("Ubuntu, no updater and no release role chosen: the same sweep, record and warning, and no Bleeding edge notification", async (t) => {
+  const seen = rejections(t);
+  const ubuntu = { userAgent: "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:133.0) Gecko/20100101", platform: "Linux x86_64" };
+  for (const track of [undefined, "nightly"]) {
+    await t.test(`track ${track}`, async (st) => {
+      const foreign = Array.from({ length: OUTBOX_WARN_AT }, (_, i) => chat(`m${i}`, "failed"));
+      const outbox = fakeOutbox([...foreign, status("a", "enrichlayer.enrich/lookups", "failed", { error: "Status rejected" })]);
+      const { notes, store } = start(st, outbox, { navigator: ubuntu, track, services: { host: undefined } });
+      await settle();
+      assert.deepEqual(outbox.dismissed, ["a"]);
+      assert.equal(readRefusals(store.get(OUTBOX_REFUSALS_KEY), SCOPE).length, 1);
+      assert.deepEqual(notes.map((n) => n.body), [outboxFullText(OUTBOX_WARN_AT)], "the half-full warning only, no refusal notification");
+    });
+  }
+  assert.deepEqual(seen, []);
+});
+
+test("half full counts every outstanding entry, not only ours, and dismisses only ours", async (t) => {
+  const foreign = Array.from({ length: 130 }, (_, i) => (i % 2 ? chat(`m${i}`, "failed") : { event: { id: `x${i}`, kind: 1, tags: [] }, delivery: "sending" }));
+  const ours = [status("a", STATUS_D, "failed"), status("b", "enrichlayer.enrich/lookups", "unknown")];
+  const outbox = fakeOutbox([...foreign, ...ours]);
+  const { notes, pages } = start(t, outbox);
+  await settle();
+  assert.deepEqual(outbox.dismissed, ["a", "b"]);
+  assert.equal(outbox.items.length, 130);
+  assert.deepEqual(notes.map((n) => n.body), [outboxFullText(130)]);
+  const main = pages.find((p) => p.id === "main");
+  assert.match(text(find(render(fakeReact.createElement(main.component, {})), (n) => n.props?.["data-el-section"] === "outbox")), /Buzz is holding 130 unsent items/);
+  assert.deepEqual(outboxTotals(outbox.items), { outstanding: 130, byState: { sending: 65, failed: 65 } });
 });

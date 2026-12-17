@@ -3684,7 +3684,10 @@ function silentUpdateLines(last) {
 	return [`silent updates: ${last.outcome}${last.reason ? ` (${last.reason})` : ""} at ${new Date(last.at).toISOString()}${last.trigger ? ` (${last.trigger})` : ""}${Number.isFinite(last.ms) ? `, took ${(last.ms / 1e3).toFixed(1)}s` : ""}`, ...last.log.map((l) => `  ${l}`)];
 }
 // src/outbox-watch.ts
-/** Buzz refuses every send at this many outstanding entries: block/buzz-app src/features/relay/outbox.ts:324 at v1.0.19 (:336 at v1.0.20-preview.10), MAX_PENDING. */
+/**
+* Buzz refuses every send at this many outstanding entries: block/buzz-app src/features/relay/outbox.ts:324 at v1.0.19
+* (:220 at desktop-v1.0.12, :336 at v1.0.20-preview.10), MAX_PENDING; 256 in every one of them.
+*/
 var BUZZ_MAX_PENDING = 256;
 /** Outstanding entries at which EL Hub warns: half of Buzz's limit. */
 var OUTBOX_WARN_AT = 128;
@@ -3702,7 +3705,21 @@ var OUTBOX_SWEEP_DEBOUNCE_MS = 2e3;
 var OUTBOX_SWEEP_MS = 9e5;
 /** Refusal lines Diagnostics shows. */
 var DIAGNOSTIC_REFUSALS = 5;
-/** A tag's first value, or undefined. */
+/** Buzz's delivery states (outbox.ts Delivery). An entry with any other value is counted as "other" and never dismissed. */
+var DELIVERIES = /* @__PURE__ */ new Set([
+	"sending",
+	"accepted",
+	"unknown",
+	"failed",
+	"seen"
+]);
+/** Whether `value` is an outbox entry the watch can classify: an event with a non-empty string id and a numeric kind, and a known delivery. */
+function readableItem(value) {
+	if (!isPlainObject(value) || !DELIVERIES.has(value.delivery)) return false;
+	const event = value.event;
+	return isPlainObject(event) && typeof event.id === "string" && event.id !== "" && typeof event.kind === "number";
+}
+/** A tag's first value, or undefined; tags that are not arrays count as none. */
 var tagValue = (event, name) => list(event?.tags).map(list).find((tag) => tag[0] === name)?.[1];
 /**
 * The plugin (the d tag's part before "/", such as enrichlayer.enrich) that wrote `event` for itself, where nobody sees
@@ -3722,47 +3739,63 @@ function ourSendPlugin(event) {
 	if (typeof event.content === "string" && event.content.startsWith("EL Hub status:")) return "enrichlayer.hub";
 	return list(event.tags).map(list).some((tag) => tag[0] === "e" && tag[3] === "review") ? "enrichlayer.review" : null;
 }
-/** Whether an outbox entry has settled without delivery: failed, unconfirmed ("unknown") or refused. A send in flight has not. */
-var settledFailure = (item) => item.delivery === "failed" || item.delivery === "unknown" || item.refused === true;
-/** Whether an outbox entry was turned down (failed or refused), not merely left unconfirmed: what the record keeps. */
-var refusedItem = (item) => item.delivery === "failed" || item.refused === true;
-/** The outbox's entries; none when there is no outbox or its snapshot throws. */
-function outboxItems(outbox) {
+/** Whether an outbox entry has settled without delivery: "failed" (refused or not) or "unconfirmed" ("unknown"). A send in flight, or any other state, has not. */
+var settledFailure = (item) => item.delivery === "failed" || item.delivery === "unknown";
+/** Whether an outbox entry was turned down ("failed"), not merely left unconfirmed: what the record keeps. */
+var refusedItem = (item) => item.delivery === "failed";
+/** The outbox's entries as Buzz lists them, every one of them counting toward its limit; null when there is no outbox, no snapshot, or it throws or is not a list. */
+function outboxEntries(outbox) {
 	try {
-		return list(outbox?.snapshot?.()).filter((item) => !!item?.event);
+		const entries = typeof outbox?.snapshot === "function" ? outbox.snapshot() : null;
+		return Array.isArray(entries) ? entries : null;
 	} catch {
-		return [];
+		return null;
 	}
 }
-/** Dismisses the entries among `items` that settled without delivery (settledFailure) and match `ours`; returns how many. Never throws. */
-function dismissSettled(outbox, ours, items = outboxItems(outbox)) {
-	if (typeof outbox?.dismiss !== "function") return 0;
-	let cleared = 0;
+/** The entries the watch can classify (readableItem); none without a readable outbox. */
+function outboxItems(outbox, entries = outboxEntries(outbox)) {
+	return (entries ?? []).filter(readableItem);
+}
+/**
+* Dismisses the entries among `items` that settled without delivery (settledFailure) and match `ours`, at most once per
+* event id in `tried` (the ids asked for already; a dismissal Buzz refuses is not asked again), and returns how many it
+* asked for. Nothing without a `dismiss` function. Never throws.
+*/
+function dismissSettled(outbox, ours, items = outboxItems(outbox), tried = /* @__PURE__ */ new Set()) {
+	let dismiss;
+	try {
+		dismiss = outbox?.dismiss;
+	} catch {
+		return 0;
+	}
+	if (typeof dismiss !== "function") return 0;
+	let asked = 0;
 	for (const item of items) {
-		if (!ours(item.event) || !settledFailure(item)) continue;
+		if (tried.has(item.event.id) || !settledFailure(item) || !ours(item.event)) continue;
+		tried.add(item.event.id);
 		try {
-			Promise.resolve(outbox.dismiss(item.event.id)).catch(() => {});
-			cleared++;
+			Promise.resolve(dismiss.call(outbox, item.event.id)).catch(() => {});
+			asked++;
 		} catch {}
 	}
-	return cleared;
+	return asked;
 }
 /**
 * Dismisses our plugins' settled background sends (hiddenSendPlugin) from Buzz's outbox and returns how many: they have
 * no message row anyone could dismiss. Never a chat message, anything without our d tag, or a send in flight. Never throws.
 */
-function clearHiddenSends(outbox, items = outboxItems(outbox)) {
-	return dismissSettled(outbox, (event) => hiddenSendPlugin(event) !== null, items);
+function clearHiddenSends(outbox, items = outboxItems(outbox), tried) {
+	return dismissSettled(outbox, (event) => hiddenSendPlugin(event) !== null, items, tried);
 }
-/** The outbox's outstanding entries, by state (an entry the relay refused counts as "refused"). */
-function outboxTotals(items) {
+/** The outbox's outstanding entries, by state: every entry counts, one the watch cannot classify as "other". */
+function outboxTotals(entries) {
 	const byState = {};
-	for (const item of items) {
-		const state = item.refused ? "refused" : String(item.delivery ?? "unknown");
+	for (const entry of entries) {
+		const state = readableItem(entry) ? entry.refused === true ? "refused" : entry.delivery : "other";
 		byState[state] = (byState[state] ?? 0) + 1;
 	}
 	return {
-		outstanding: items.length,
+		outstanding: entries.length,
 		byState
 	};
 }
@@ -3797,14 +3830,15 @@ function refusalsIn(items, now, buzz) {
 		const d = tagValue(item.event, "d");
 		const h = tagValue(item.event, "h");
 		const ref = typeof d === "string" ? d.split(":")[0] : typeof h === "string" ? `h ${h}` : "";
+		const error = typeof item.error === "string" ? item.error.slice(0, 200) : "";
 		out.push({
 			id: item.event.id,
 			at: now,
 			plugin,
 			kind: item.event.kind,
 			ref,
-			delivery: item.refused ? "refused" : String(item.delivery),
-			error: String(item.error ?? "").slice(0, 200),
+			delivery: item.refused === true ? "refused" : item.delivery,
+			error,
 			buzz,
 			hub: VERSION
 		});
@@ -3848,8 +3882,23 @@ function outboxWatchLines(refusals, totals) {
 var outboxFullText = (outstanding) => `Buzz is holding ${outstanding} unsent items. At 256 it stops sending anything, your messages included. Failed chat messages show Retry in their chat, where you can also remove them. EL Hub clears the ones team plugins sent in the background.`;
 /** The Bleeding edge notification for a new refusal of `name`'s send. */
 var refusalText = (name, error) => `Buzz refused a send from ${name}${error ? `: ${error}` : ""}. You see this on Bleeding edge so it can be fixed before Stable.`;
+/** The session's outbox when it is an object, else undefined (a getter that throws included). */
+function outboxOf(session) {
+	try {
+		const outbox = session?.outbox;
+		return isPlainObject(outbox) ? outbox : void 0;
+	} catch {
+		return;
+	}
+}
 /** The scope the record is kept under: community key and identity, as the mobile record (mobile.ts); null without either. */
-var recordScope = (session) => session && isHex(session.relayAuthor) && isHex(session.viewer) ? `${session.relayAuthor}:${session.viewer}` : null;
+function recordScope(session) {
+	try {
+		return session && isHex(session.relayAuthor) && isHex(session.viewer) ? `${session.relayAuthor}:${session.viewer}` : null;
+	} catch {
+		return null;
+	}
+}
 function startOutboxWatch(hub, buzz) {
 	const { ctx, React } = hub;
 	const changed = createSignal();
@@ -3858,106 +3907,127 @@ function startOutboxWatch(hub, buzz) {
 	let scope = null;
 	let buzzVersion = null;
 	let stopped = true;
+	const tried = /* @__PURE__ */ new Set();
+	const triedAt = /* @__PURE__ */ new Map();
+	const lastTried = (key, stored) => Math.max(triedAt.get(key) ?? 0, Number.isFinite(Number(stored)) ? Number(stored) : 0);
 	/** One pass: record our plugins' refusals, dismiss our settled background sends, warn when half full. Never throws. */
 	function sweep() {
 		if (stopped) return;
-		const session = buzz.getSession();
-		const outbox = session?.outbox;
-		const items = outboxItems(outbox);
-		const now = Date.now();
-		scope = recordScope(session);
-		if (scope) {
-			const raw = readStored(OUTBOX_REFUSALS_KEY);
-			const found = refusalsIn(items, now, buzzVersion);
-			const { text, added } = found.length ? recordRefusals(raw, scope, found, now) : {
-				text: raw,
-				added: []
+		try {
+			const session = buzz.getSession();
+			const outbox = outboxOf(session);
+			const entries = outboxEntries(outbox);
+			const items = outboxItems(outbox, entries);
+			const now = Date.now();
+			const listed = new Set(items.map((item) => item.event.id));
+			for (const id of tried) if (!listed.has(id)) tried.delete(id);
+			scope = recordScope(session);
+			if (scope) {
+				const raw = readStored(OUTBOX_REFUSALS_KEY);
+				const found = refusalsIn(items, now, buzzVersion);
+				const { text, added } = found.length ? recordRefusals(raw, scope, found, now) : {
+					text: raw,
+					added: []
+				};
+				if (added.length && text !== null) writeStored(OUTBOX_REFUSALS_KEY, text);
+				if (hub.track === "bleeding-edge") notifyRefusals(added, now);
+			}
+			const asked = clearHiddenSends(outbox, items, tried);
+			totals = entries ? outboxTotals(entries) : null;
+			if (totals) totals = {
+				...totals,
+				outstanding: Math.max(0, totals.outstanding - asked)
 			};
-			if (added.length && text !== null) writeStored(OUTBOX_REFUSALS_KEY, text);
-			if (hub.track === "bleeding-edge") notifyRefusals(added, now);
-		}
-		const cleared = clearHiddenSends(outbox, items);
-		totals = outbox ? outboxTotals(items) : null;
-		if (totals) totals = {
-			...totals,
-			outstanding: Math.max(0, totals.outstanding - cleared)
-		};
-		if (totals && totals.outstanding >= 128) warnFull(totals.outstanding, now);
+			if (totals && totals.outstanding >= 128) warnFull(totals.outstanding, now);
+		} catch {}
 		revision++;
 		changed.notify();
 	}
-	let warning = false;
-	async function warnFull(outstanding, now) {
+	/**
+	* Submits one notification under `key` at most once a day: `stored` is its last time as kept, `record` keeps a new one.
+	* The time is kept before the try, so a notification Buzz refuses or that throws is not tried again that day. Never throws.
+	*/
+	async function notifyOnce(key, stored, record, body, now) {
 		const submit = hub.submit;
-		if (warning || typeof submit !== "function" || notifiedWithinADay(readStored("enrichlayer.hub:outboxWarned"), now)) return;
-		warning = true;
+		if (typeof submit !== "function" || notifiedWithinADay(lastTried(key, stored), now)) return;
+		triedAt.set(key, now);
+		record(now);
 		try {
-			if (await submit({
-				sourceKey: `outbox-full:${now}`,
+			await submit({
+				sourceKey: `${key}:${now}`,
 				target: hub.target,
 				title: "EL Hub",
-				body: outboxFullText(outstanding)
-			})) writeStored(OUTBOX_WARNED_KEY, String(now));
-		} catch {} finally {
-			warning = false;
-		}
+				body
+			});
+		} catch {}
+	}
+	function warnFull(outstanding, now) {
+		return notifyOnce("outbox-full", readStored(OUTBOX_WARNED_KEY), (at) => writeStored(OUTBOX_WARNED_KEY, String(at)), outboxFullText(outstanding), now);
 	}
 	async function notifyRefusals(added, now) {
-		const submit = hub.submit;
-		if (!added.length || typeof submit !== "function") return;
-		const sent = /* @__PURE__ */ new Set();
+		const named = /* @__PURE__ */ new Set();
 		for (const refusal of added) {
-			if (sent.has(refusal.plugin)) continue;
-			sent.add(refusal.plugin);
-			if (notifiedWithinADay(parseScopeMap(readStored(REFUSAL_NOTIFIED_KEY))[refusal.plugin], now)) continue;
+			if (named.has(refusal.plugin)) continue;
+			named.add(refusal.plugin);
+			const record = (at) => writeStored(REFUSAL_NOTIFIED_KEY, JSON.stringify({
+				...parseScopeMap(readStored(REFUSAL_NOTIFIED_KEY)),
+				[refusal.plugin]: at
+			}));
 			const name = hub.teamNames[refusal.plugin] ?? refusal.plugin;
-			try {
-				if (!await submit({
-					sourceKey: `refused:${refusal.plugin}:${now}`,
-					target: hub.target,
-					title: "EL Hub",
-					body: refusalText(name, refusal.error)
-				})) continue;
-				writeStored(REFUSAL_NOTIFIED_KEY, JSON.stringify({
-					...parseScopeMap(readStored(REFUSAL_NOTIFIED_KEY)),
-					[refusal.plugin]: now
-				}));
-			} catch {}
+			await notifyOnce(`refused:${refusal.plugin}`, parseScopeMap(readStored(REFUSAL_NOTIFIED_KEY))[refusal.plugin], record, refusalText(name, refusal.error), now);
 		}
 	}
 	let timer;
 	const schedule = () => {
+		if (stopped) return;
 		clearTimeout(timer);
 		timer = setTimeout(sweep, OUTBOX_SWEEP_DEBOUNCE_MS);
 	};
 	let watched;
 	let unwatch;
-	function watch() {
-		const outbox = buzz.getSession()?.outbox;
-		if (outbox === watched) return;
-		try {
-			unwatch?.();
-		} catch {}
-		unwatch = void 0;
-		watched = outbox;
-		try {
-			const stop = outbox?.subscribe?.(schedule);
-			if (typeof stop === "function") unwatch = stop;
-		} catch {}
-		sweep();
+	function watch(first = false) {
+		if (stopped) return;
+		const outbox = outboxOf(buzz.getSession());
+		if (outbox === watched && !first) return;
+		if (outbox !== watched) {
+			try {
+				unwatch?.();
+			} catch {}
+			unwatch = void 0;
+			watched = outbox;
+			try {
+				const stop = typeof outbox?.subscribe === "function" ? outbox.subscribe(schedule) : void 0;
+				if (typeof stop === "function") unwatch = () => {
+					stop();
+				};
+			} catch {}
+		}
+		if (first) sweep();
+		else schedule();
 	}
 	ctx.effect(() => {
 		stopped = false;
-		const first = setTimeout(watch, OUTBOX_SWEEP_DEBOUNCE_MS);
+		let started = false;
+		const begin = () => {
+			if (!started) {
+				started = true;
+				watch(true);
+			}
+		};
+		const first = setTimeout(begin, OUTBOX_SWEEP_DEBOUNCE_MS);
 		runningBuzzVersion().then((v) => {
 			buzzVersion = v;
 			clearTimeout(first);
-			if (!stopped) watch();
-		});
+			begin();
+		}, () => {});
 		let stopRelay;
 		try {
-			const stop = buzz.getRelay()?.subscribe?.(watch);
-			if (typeof stop === "function") stopRelay = stop;
+			const stop = buzz.getRelay()?.subscribe?.(() => {
+				if (started) watch();
+			});
+			if (typeof stop === "function") stopRelay = () => {
+				stop();
+			};
 		} catch {}
 		const slow = setInterval(sweep, OUTBOX_SWEEP_MS);
 		return () => {
