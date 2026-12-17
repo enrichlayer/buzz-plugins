@@ -5,7 +5,7 @@
 import type { ChangeEvent, Dispatch, KeyboardEvent, ReactNode, SetStateAction, SyntheticEvent } from "react";
 import { deliver } from "./delivery";
 import { createMentionField } from "./mention-field";
-import { mentionsToText, textToMentions, type Mentionable } from "./mentions";
+import { cardMentions, mentionsToText, textToMentions, type Mentionable } from "./mentions";
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { linearMessageReferences } from "./standard/linear-links";
 import { linearIssueUrl, shortenLinks, teamKeysFrom } from "./short-links";
@@ -98,7 +98,8 @@ export function apply(ctx: HostContext) {
       h("section", null, parts.map(({ title, lines }, i) => {
         // Linear issue, Intercom conversation, GitLab and GitHub links read as their short names (short-links.ts), after their
         // site's mark (LINK_MARK_CSS); with Linear's team keys, typed issue keys are links too.
-        const content = shortenLinks(lines.join("\n").trim().replace(/^• +/gm,"- "), teams && { ...teams, skip: linked });
+        // A mention is a link to a message for that person, since the card's Markdown draws no mention (mentions.ts).
+        const content = shortenLinks(cardMentions(lines.join("\n").trim().replace(/^• +/gm,"- ")), teams && { ...teams, skip: linked });
         const blocked = isBlockersTitle(title) && content && !saysNoBlockers(content);
         return h("div", { key: i, className: blocked ? "el-blocked" : "" },
           title && h("strong", { className: "el-caption" }, title),

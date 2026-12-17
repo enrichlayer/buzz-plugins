@@ -86,6 +86,18 @@ export function mentionsToText(content: string): { text: string; people: Mention
 export const plainMentions = (content: string) => mentionsToText(content).text;
 
 /**
+ * Markdown for the card: each mention link kept as a link with the same label, addressed to a new message for that
+ * person (Buzz's own buzz://dm/new address, its newMessageLink). The card is drawn by Buzz's document Markdown, which
+ * drops a nostr: address and shows the name as plain text, but keeps a Buzz link; so a mention reads as a link there
+ * and opens a message to the person. Display only: the posted message is not changed. A Buzz that does not know the
+ * address shows the name as text, as before.
+ */
+export const cardMentions = (content: string) => content.replace(LINK, (whole, label: string, npub: string) => {
+  const pubkey = npubDecode(npub);
+  return pubkey ? `[${label}](buzz://dm/new?to=${pubkey})` : whole;
+});
+
+/**
  * The post's text and the keys it mentions: each "@Name" of a known person, not inside a longer word, becomes Buzz's
  * mention link, whether it was picked from the list or typed ("@nico" for Nico: names match ignoring case). People
  * are tried in order, so a picked person wins over another with the same name; longer names go first, so "@Ann Lee"

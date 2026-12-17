@@ -20,6 +20,8 @@ status above the channel.
    **Settings → Plugins → Standups**. In the standups channel itself, the composer bar aligns with the composer's left
    edge and flows left to right: your status pill, **Check in**, **Check out** and **Today**.
 3. **Check in** opens a form with Today, Since last update (optional) and Blockers. **No blockers** fills in "None".
+   Type **@** in a field to mention someone in the channel: they are notified when the standup is posted, and in the
+   standup's card their name is a link that opens a message to them.
    **Post to #channel** sends your answers as one Markdown message. The dialog closes once the relay has accepted it;
    if the relay refuses it or has not answered within 12 seconds, the dialog stays open with your answers and says it
    couldn't confirm delivery. Once you have checked in, **Update standup** opens the same form filled in with your
