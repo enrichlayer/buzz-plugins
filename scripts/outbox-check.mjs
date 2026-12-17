@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-// npm run outbox:check: what is outstanding in Buzz's outbox on this Mac, read only.
+// npm run outbox:check: what is outstanding in Buzz's outbox on this computer, read only. macOS and Linux (Ubuntu);
+// untested on Linux. Windows is not supported.
 //   npm run outbox:check              print outstanding entries by kind and delivery, and ours (below) one by one
-//   npm run outbox:check -- --dir D   look under D instead of ~/Library/WebKit/xyz.block.buzz.desktop
+//   npm run outbox:check -- --dir D   look under D instead of Buzz's own folders (outboxRoots)
 // Exit 0: nothing of ours is failed or unknown. 1: an entry of ours is failed or unknown. 2: the outbox cannot be read.
 //
 // Buzz keeps every send in its outbox (IndexedDB `buzz-outbox-v2`, object store `events`, one row
 // `{ scope, id, operation }` per send: block/buzz-app src/features/relay/outbox-storage.ts, v1.0.19 and
 // v1.0.20-preview.10) and refuses every new send once 256 are outstanding in one community (outbox.ts `MAX_PENDING`).
-// On macOS WebKit keeps that database in an IndexedDB.sqlite3 under the app's WebKit folder, named by a hash: each
-// candidate's IDBDatabaseInfo names its database. Buzz has the file open, so it is copied (with its -wal and -shm) to
+// WebKit keeps that database in an IndexedDB.sqlite3 under folders named by hashes (outboxRoots says where): each
+// candidate's IDBDatabaseInfo names its database. WebKit's SQLite store and value format are WebKit's own on every
+// port (Source/WebCore/Modules/indexeddb/server/SQLiteIDBBackingStore.cpp), so Linux reads the same way. Buzz has the file open, so it is copied (with its -wal and -shm) to
 // a temporary folder and opened there read only; nothing under Buzz's folder is ever written.
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -19,7 +21,24 @@ const DATABASE_NAME = "buzz-outbox-v2";
 const EVENTS_STORE = "events";
 /** outbox.ts `MAX_PENDING` (v1.0.19 :324, v1.0.20-preview.10 :336). */
 export const MAX_PENDING = 256;
-const DEFAULT_DIR = join(homedir(), "Library/WebKit/xyz.block.buzz.desktop");
+const BUNDLE_ID = "xyz.block.buzz.desktop";
+
+/**
+ * The folders Buzz's WebKit storage lives under on `platform`, or null where this check does not run.
+ * macOS: WKWebView's ~/Library/WebKit/<bundle id>. Linux (untested): Tauri gives each webview the app's local data
+ * folder as its data directory (tauri src/manager/webview.rs: `app_local_data_dir()` on Linux and Windows when the
+ * window sets none, which Buzz's do not: $XDG_DATA_HOME/<identifier>, ~/.local/share without it), and wry hands
+ * WebKitGTK that folder as both its data and cache directory (wry src/webkitgtk/web_context.rs `WebContextImpl::new`).
+ * Read in tauri 2.12.4 and wry 0.57.0; Buzz v1.0.19 locks tauri 2.13.0 and wry 0.58.2. The cache folder is searched as
+ * well in case a later wry moves storage there, as its own comment proposes. Identifier: src-tauri/tauri.conf.json.
+ */
+export function outboxRoots(platform = process.platform, env = process.env, home = homedir()) {
+  if (platform === "darwin") return [join(home, "Library/WebKit", BUNDLE_ID)];
+  if (platform === "linux") {
+    return [join(env.XDG_DATA_HOME || join(home, ".local/share"), BUNDLE_ID), join(env.XDG_CACHE_HOME || join(home, ".cache"), BUNDLE_ID)];
+  }
+  return null;
+}
 
 // WebKit's SerializedScriptValue (Source/WebCore/bindings/js/SerializedScriptValue.cpp, SerializationTag): what Buzz's
 // outbox rows hold. Only the tags a plain object of strings, numbers, booleans and arrays uses are read; any other
@@ -157,10 +176,10 @@ function withCopy(file, read) {
   }
 }
 
-/** { file, rows: [{ scope, id, operation }] } for each buzz-outbox-v2 database under dir. */
-export function readOutboxes(dir = DEFAULT_DIR) {
+/** { file, rows: [{ scope, id, operation }] } for each buzz-outbox-v2 database under the folders dirs. */
+export function readOutboxes(dirs) {
   const found = [];
-  for (const file of candidates(dir)) {
+  for (const file of [...new Set(dirs.flatMap(candidates))]) {
     const rows = withCopy(file, (db) => {
       let name;
       try { name = db.prepare("SELECT value FROM IDBDatabaseInfo WHERE key = 'DatabaseName'").get()?.value; } catch { return null; }
@@ -213,13 +232,18 @@ export function report(outboxes) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  if (process.argv.includes("--help")) {
+    console.log("npm run outbox:check [-- --dir D]: what is outstanding in Buzz's outbox, read from a copy of its storage.\n" +
+      "macOS and Linux; untested on Linux. Windows is not supported. Exit 0 ok, 1 a failed or unknown send of ours, 2 unreadable.");
+    process.exit(0);
+  }
   const at = process.argv.indexOf("--dir");
-  const dir = at > 0 ? process.argv[at + 1] : DEFAULT_DIR;
+  const dirs = at > 0 ? [process.argv[at + 1]] : outboxRoots();
   let outboxes;
   try {
-    if (process.platform !== "darwin" && at < 0) throw new Error("this check reads Buzz's WebKit storage on macOS only");
-    outboxes = readOutboxes(dir);
-    if (!outboxes.length) throw new Error(`no ${DATABASE_NAME} database under ${dir}`);
+    if (!dirs) throw new Error(`not supported on ${process.platform} (macOS and Linux only)`);
+    outboxes = readOutboxes(dirs);
+    if (!outboxes.length) throw new Error(`no ${DATABASE_NAME} database under ${dirs.join(" or ")}. Is Buzz installed and signed in for this user?`);
   } catch (error) {
     console.error(`outbox:check: cannot read Buzz's outbox: ${error instanceof Error ? error.message : error}`);
     process.exit(2);

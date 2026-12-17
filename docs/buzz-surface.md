@@ -53,6 +53,13 @@ tag to a channel row such as kind 9; `outbox.ts:1340-1341`): those tags are part
 a port of these rules (`test/buzz-validation.mjs`, read at the tags in its `BUZZ_VALIDATION`). A send it finds refused
 must be listed in its `KNOWN_REFUSED`, and a send call it does not know fails it.
 
+Older Buzz, which teammates still run (1.0.12 to the 1.0.20 previews): `validation.rs` first appears at
+`v1.0.15-preview.11` (commit `143ea39a3`); in stable releases at `desktop-v1.0.16`. Before it, `validate_event` in
+`src-tauri/src/relay.rs` signs kinds 9, 40003 and 30315 unchecked (`desktop-v1.0.12` :479), so every **Refused** row
+below starts at those versions and nothing we send is refused only by an older Buzz. From `v1.0.16-preview.13` and
+`v1.0.18-preview.1` on, a 40003 edit may also carry `thread-title`; the outbox's write kinds and the tags it adds are
+the same at every tag from `desktop-v1.0.12`.
+
 `session.messages.send/reply/edit` and `conversation.publish` build the tags in Buzz, so their events follow Buzz's own
 shape. An agent tool's `client.publish` (`src/buzz-mcp/client.ts:225`) signs as the agent, not through `relay_sign`;
 which checks apply there is unverified.

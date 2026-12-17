@@ -47,7 +47,7 @@ messages ([postmortem](docs/postmortems/2026-12-16-status-reports-filled-outbox.
   (block/buzz-app `src-tauri/src/relay/validation.rs`, `validate_event_at`) and the relay at every Buzz version the team
   runs. Check it there before shipping, and again when Buzz changes that file. `test/send-contract.test.mjs` (in
   `npm test`) runs every send our plugins make through a port of it (`test/buzz-validation.mjs`); a new send call must
-  be added there. `npm run outbox:check` shows what is outstanding in a Mac's Buzz outbox.
+  be added there. `npm run outbox:check` shows what is outstanding in Buzz's outbox (macOS; Ubuntu untested).
 - **Never let your own failed sends pile up.** Buzz keeps each failed send in its outbox and refuses every send at
   256 outstanding (`src/features/relay/outbox.ts`, `MAX_PENDING`). Dismiss settled failures the plugin created
   (`outbox.dismiss`), and stop resending what the relay refused.

@@ -63,8 +63,9 @@ EL Hub supports two release roles in `enrichlayer/buzz-plugins`:
 Run these steps **only** when the operator explicitly instructs you to add/promote to `Stable`:
 
 1. Ensure `development`'s latest `managed-policy` CI run is green.
-2. On a Mac that has run the Bleeding edge build (Buzz open, signed in, after the plugins' normal use), check Buzz's
-   outbox. It reads a copy of Buzz's storage and never writes to it:
+2. On a Mac or Ubuntu machine that has run the Bleeding edge build (Buzz open, signed in, after the plugins' normal
+   use), check Buzz's outbox. It reads a copy of Buzz's storage and never writes to it. It is untested on Linux (it
+   looks under `$XDG_DATA_HOME/xyz.block.buzz.desktop`, then the cache folder); Windows is not supported:
    ```sh
    npm run outbox:check
    ```

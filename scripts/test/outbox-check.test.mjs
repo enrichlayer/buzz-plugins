@@ -1,12 +1,13 @@
 // scripts/outbox-check.mjs: decoding WebKit's serialized values, what counts as outstanding and as ours, the exit code,
 // and reading a buzz-outbox-v2 database found by its name among other IndexedDB files.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { decodeSerializedValue, ourPlugin, outstanding, readOutboxes, report } from "../outbox-check.mjs";
+import { decodeSerializedValue, ourPlugin, outboxRoots, outstanding, readOutboxes, report } from "../outbox-check.mjs";
 
 /** WebKit's SerializedScriptValue for plain objects, arrays, strings, integers and booleans (the subset Buzz's rows use). */
 function serialize(value) {
@@ -68,23 +69,55 @@ test("exit 1 only for a failed or unknown entry of ours", () => {
   assert.match(result.lines.join("\n"), /! hub +kind 30315 failed .*d=enrichlayer\.hub\/not-people .*error: Status rejected/);
 });
 
-test("finds buzz-outbox-v2 by its name and reads its events store", (t) => {
+/** Writes a WebKit IndexedDB.sqlite3 at dir/path named name, with stores [[id, store name, values]]. */
+function database(dir, path, name, stores) {
+  mkdirSync(join(dir, path), { recursive: true });
+  const db = new DatabaseSync(join(dir, path, "IndexedDB.sqlite3"));
+  db.exec("CREATE TABLE IDBDatabaseInfo (key TEXT, value TEXT); CREATE TABLE ObjectStoreInfo (id INTEGER, name TEXT); CREATE TABLE Records (objectStoreID INTEGER, key TEXT, value BLOB, recordID INTEGER PRIMARY KEY)");
+  db.prepare("INSERT INTO IDBDatabaseInfo VALUES ('DatabaseName', ?)").run(name);
+  for (const [id, store, rows] of stores) {
+    db.prepare("INSERT INTO ObjectStoreInfo VALUES (?, ?)").run(id, store);
+    for (const value of rows) db.prepare("INSERT INTO Records (objectStoreID, key, value) VALUES (?, '', ?)").run(id, serialize(value));
+  }
+  db.close();
+}
+const tempDir = (t) => {
   const dir = mkdtempSync(join(tmpdir(), "outbox-check-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const database = (hash, name, stores) => {
-    mkdirSync(join(dir, hash), { recursive: true });
-    const db = new DatabaseSync(join(dir, hash, "IndexedDB.sqlite3"));
-    db.exec("CREATE TABLE IDBDatabaseInfo (key TEXT, value TEXT); CREATE TABLE ObjectStoreInfo (id INTEGER, name TEXT); CREATE TABLE Records (objectStoreID INTEGER, key TEXT, value BLOB, recordID INTEGER PRIMARY KEY)");
-    db.prepare("INSERT INTO IDBDatabaseInfo VALUES ('DatabaseName', ?)").run(name);
-    for (const [id, store, rows] of stores) {
-      db.prepare("INSERT INTO ObjectStoreInfo VALUES (?, ?)").run(id, store);
-      for (const value of rows) db.prepare("INSERT INTO Records (objectStoreID, key, value) VALUES (?, '', ?)").run(id, serialize(value));
-    }
-    db.close();
-  };
-  database("A1", "buzz-read-state-v1", [[1, "partitions", [{ scope: SCOPE }]]]);
-  database("B2", "buzz-outbox-v2", [[7, "partitions", [true]], [8, "events", [row("5", 9, [["h", "c"]], "failed")]]]);
-  const found = readOutboxes(dir);
+  return dir;
+};
+
+test("finds buzz-outbox-v2 by its name and reads its events store", (t) => {
+  const dir = tempDir(t);
+  database(dir, "A1", "buzz-read-state-v1", [[1, "partitions", [{ scope: SCOPE }]]]);
+  database(dir, "B2", "buzz-outbox-v2", [[7, "partitions", [true]], [8, "events", [row("5", 9, [["h", "c"]], "failed")]]]);
+  const found = readOutboxes([dir]);
   assert.equal(found.length, 1);
   assert.deepEqual(found[0].rows.map((r) => r.operation.delivery), ["failed"]);
+});
+
+test("where Buzz's storage is: macOS, Linux with and without XDG folders, not Windows", () => {
+  assert.deepEqual(outboxRoots("darwin", {}, "/Users/ada"), ["/Users/ada/Library/WebKit/xyz.block.buzz.desktop"]);
+  assert.deepEqual(outboxRoots("linux", {}, "/home/ada"), ["/home/ada/.local/share/xyz.block.buzz.desktop", "/home/ada/.cache/xyz.block.buzz.desktop"]);
+  assert.deepEqual(outboxRoots("linux", { XDG_DATA_HOME: "/data", XDG_CACHE_HOME: "/cache" }, "/home/ada"), ["/data/xyz.block.buzz.desktop", "/cache/xyz.block.buzz.desktop"]);
+  assert.equal(outboxRoots("win32", {}, "C:\\Users\\ada"), null);
+});
+
+test("Linux: finds the outbox in a WebKitGTK tree under the XDG data folder (untested on a real Ubuntu)", (t) => {
+  const home = tempDir(t);
+  const [data, cache] = outboxRoots("linux", {}, home);
+  // WebKitGTK 2.40 and later keep origin storage under storage/<salted origin>/<origin>/IndexedDB/<hash>; older
+  // releases under databases/indexeddb/v1/<origin>/<hash>. Either is found by name.
+  database(data, "storage/S1/S1/IndexedDB/F00D", "buzz-outbox-v2", [[2, "events", [row("6", 30315, [["d", "enrichlayer.enrich/lookups"]], "failed")]]]);
+  database(data, "databases/indexeddb/v1/https_team.example_0/BEEF", "buzz-channel-heads-v1", [[3, "heads", []]]);
+  mkdirSync(cache, { recursive: true });
+  const found = readOutboxes([data, cache]);
+  assert.equal(found.length, 1);
+  assert.equal(report(found).code, 1);
+});
+
+test("exit 2 with a clear message when no outbox is found", (t) => {
+  const run = spawnSync(process.execPath, [new URL("../outbox-check.mjs", import.meta.url).pathname, "--dir", tempDir(t)], { encoding: "utf8" });
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /cannot read Buzz's outbox: no buzz-outbox-v2 database under /);
 });

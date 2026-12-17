@@ -1,5 +1,6 @@
 // Every event our plugins send, built by the plugin's own code, checked against what Buzz desktop signs
-// (test/buzz-validation.mjs, a port of block/buzz-app src-tauri/src/relay/validation.rs at the tags in BUZZ_VALIDATION).
+// (test/buzz-validation.mjs, a port of block/buzz-app's signing checks at each Buzz version in BUZZ_VALIDATION, from
+// 1.0.12 to the newest preview, since teammates run all of them on macOS and Ubuntu).
 // A send Buzz refuses stays in the person's outbox as failed, and 256 of them stop all their sends
 // (docs/postmortems/2026-12-16-status-reports-filled-outbox.md, AGENTS.md "Sending events through Buzz").
 //
@@ -14,7 +15,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { BUZZ_VALIDATION, buzzConversation, buzzMessages, checkSend } from "./buzz-validation.mjs";
+import { BUZZ_VALIDATION, RULE_SETS, buzzConversation, buzzMessages, checkSend } from "./buzz-validation.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -282,17 +283,20 @@ const SENDS = [
     const second = review.reviewModel({ ...reviewRoot(), id: hex(0x1619) });
     return { input: review.bundleVerdictInput({ id: hex(0xb0), repository: first.repoAddress }, [first, second], ME, "bundle-approval", "Both look right.") };
   })),
-  // visualFeedbackInput is not exported from plugin.js: built by its source. workspace.ts adds the thread's root and
-  // reply tags to it afterwards, which this leaves out.
-  atSite("review/visual-feedback", "review/src/workspace.ts", "session.outbox.send(input)", using(() => source("review/src/visual-review/feedback.ts"), (feedback) => () => {
-    const commit = "d".repeat(40);
-    const context = {
-      review: { id: hex(0x1618), commit, channelId: CHANNEL, repoAddress: `30617:${AGENT}:repository` }, run: { id: hex(0xd0), commit },
-      document: { change: { commit, diffIdentity: null, issue: null, mr: null, jjChange: null }, verdict: null, summary: "", rejection: null, blockedStages: [], shots: [], skippedShots: 0 },
-      actors: new Set([ME]),
-    };
-    return { input: feedback.visualFeedbackInput(context, ME, "submit", { ...feedback.emptyVisualFeedback(), verdict: "comment", summary: "The header wraps." }) };
-  })),
+  // visualFeedbackInput is not exported from plugin.js: built by its source. In a review's thread it is sent as built;
+  // starting the thread, workspace.ts first adds the parent's root and reply tags (its own text, run here).
+  ...[false, true].map((newThread) => atSite(`review/visual-feedback${newThread ? "-new-thread" : ""}`, "review/src/workspace.ts", "session.outbox.send(input)",
+    using(() => source("review/src/visual-review/feedback.ts"), (feedback) => async () => {
+      const commit = "d".repeat(40);
+      const context = {
+        review: { id: hex(0x1618), commit, channelId: CHANNEL, repoAddress: `30617:${AGENT}:repository` }, run: { id: hex(0xd0), commit },
+        document: { change: { commit, diffIdentity: null, issue: null, mr: null, jjChange: null }, verdict: null, summary: "", rejection: null, blockedStages: [], shots: [], skippedShots: 0 },
+        actors: new Set([ME]),
+      };
+      const input = feedback.visualFeedbackInput(context, ME, "submit", { ...feedback.emptyVisualFeedback(), verdict: "comment", summary: "The header wraps." });
+      if (newThread) await callSite("review/src/workspace.ts", 'input.tags.push(["e", parent, "", "root"], ["e", parent, "", "reply"])', { input, parent: hex(0xc1) });
+      return { input };
+    }))),
   // standupText is not exported from plugin.js: built by its source.
   atSite("standups/check-in", "standups/src/apply.ts", "session.messages.send(dailyId, content, [...mentions])", using(() => source("standups/src/sections.ts"), ({ standupText }) => () => ({
     dailyId: CHANNEL, mentions: new Set([OTHER]), content: standupText(["Shipped the parser fix.", "Review the outbox check.", "None."], false),
@@ -303,17 +307,22 @@ const SENDS = [
 ];
 
 /**
- * The sends Buzz refuses today, with the rule that refuses each and why that is tolerated until it is fixed. A refused
- * send not listed here fails the test, and so does a listed one Buzz no longer refuses: remove its entry then.
+ * The sends Buzz refuses today, with the rule that refuses each, the rule sets (RULE_SETS) that refuse it, and why
+ * that is tolerated until it is fixed. A refused send not listed here fails the test, and so does a listed one that a
+ * listed rule set no longer refuses, or that one not listed does: the table only shrinks.
+ * Every refusal below began with validation.rs (Buzz commit 143ea39a3: v1.0.15-preview.11, stable desktop-v1.0.16).
+ * Buzz 1.0.12 to 1.0.15 signs them all; nothing we send is refused only by an older Buzz.
  */
+const CHECKED = ["checked", "checked, thread titles"];
 const KNOWN_REFUSED = [
-  { send: "hub/not-people", rule: "valid_status", why: "A person's own save of the hidden-agents list on Team status. EL Hub dismisses its own refused lists at start and after a failed save (hub/src/report.ts clearStaleReports, publishNotPeople), so they never pile up." },
-  { send: "enrich/lookup", rule: "valid_status", why: "Enrich Layer dismisses its failed shares and stops sharing in a community after one refusal (enrich/src/team-sync.ts watchShare, clearFailedShares, TEAM_SHARE_REFUSED_STORAGE), so they do not pile up." },
-  { send: "enrich/lookups-index", rule: "valid_status", why: "As enrich/lookup: sent with it, and stopped by the same refusal." },
-  { send: "enrich/company-lookup", rule: "valid_status", why: "As enrich/lookup: sharing stops after a refusal." },
+  { send: "hub/not-people", rule: "valid_status", refusedBy: CHECKED, why: "A person's own save of the hidden-agents list on Team status. EL Hub dismisses its own refused lists at start and after a failed save (hub/src/report.ts clearStaleReports, publishNotPeople), so they never pile up." },
+  { send: "enrich/lookup", rule: "valid_status", refusedBy: CHECKED, why: "Enrich Layer dismisses its failed shares and stops sharing in a community after one refusal (enrich/src/team-sync.ts watchShare, clearFailedShares, TEAM_SHARE_REFUSED_STORAGE), so they do not pile up." },
+  { send: "enrich/lookups-index", rule: "valid_status", refusedBy: CHECKED, why: "As enrich/lookup: sent with it, and stopped by the same refusal." },
+  { send: "enrich/company-lookup", rule: "valid_status", refusedBy: CHECKED, why: "As enrich/lookup: sharing stops after a refusal." },
   ...["review/thread", "review/comment", "review/comment-in-conversation", "review/verdict", "review/verdict-in-conversation", "review/reviewer-request",
-    "review/reviewer-request-in-conversation", "review/merge-request", "review/merge-request-in-conversation", "review/bundle-verdict", "review/visual-feedback"].map((send) => ({
-    send, rule: "valid_message_template",
+    "review/reviewer-request-in-conversation", "review/merge-request", "review/merge-request-in-conversation", "review/bundle-verdict", "review/visual-feedback",
+    "review/visual-feedback-new-thread"].map((send) => ({
+    send, rule: "valid_message_template", refusedBy: CHECKED,
     why: "Each is a person's click in Reviews; the refused message shows as failed in the channel with Retry and Dismiss, so it does not pile up unseen.",
   })),
 ];
@@ -332,16 +341,17 @@ test("every send path builds at least one event", async () => {
   }
 });
 
-for (const { tag } of BUZZ_VALIDATION) {
-  test(`Buzz ${tag} signs every send but the known refused ones`, async () => {
+for (const { tag, rules } of BUZZ_VALIDATION) {
+  test(`Buzz ${tag} (${rules}) signs every send but the known refused ones`, async () => {
     const problems = [];
     for (const send of SENDS) {
-      const known = KNOWN_REFUSED.find((entry) => entry.send === send.id);
+      const listed = KNOWN_REFUSED.find((entry) => entry.send === send.id);
+      const known = listed?.refusedBy.includes(rules) ? listed : undefined;
       for (const input of await built(send)) {
         const result = checkSend(tag, input, { via: send.via ?? "outbox" });
         const what = `${send.id} (kind ${input.kind}, tags ${JSON.stringify(input.tags.map((t) => t[0] === "e" ? t : t[0]))})`;
         if (!result.ok && !known) problems.push(`${what}: refused by ${result.rule} ("${result.error}"). Fix the send, or list it in KNOWN_REFUSED with why it is tolerated.`);
-        if (result.ok && known) problems.push(`${what}: Buzz ${tag} now signs it. Remove it from KNOWN_REFUSED.`);
+        if (result.ok && known) problems.push(`${what}: Buzz ${tag} now signs it. Take "${rules}" out of its refusedBy in KNOWN_REFUSED.`);
         if (!result.ok && known && !result.rule.includes(known.rule)) problems.push(`${what}: refused by ${result.rule}, but KNOWN_REFUSED names ${known.rule}.`);
       }
     }
@@ -352,11 +362,13 @@ for (const { tag } of BUZZ_VALIDATION) {
 test("KNOWN_REFUSED names only sends in SENDS, each once", () => {
   for (const entry of KNOWN_REFUSED) assert.ok(SENDS.some((send) => send.id === entry.send), `${entry.send} is not a send path`);
   assert.equal(new Set(KNOWN_REFUSED.map((entry) => entry.send)).size, KNOWN_REFUSED.length);
+  for (const entry of KNOWN_REFUSED) assert.ok(entry.refusedBy.length && entry.refusedBy.every((rules) => RULE_SETS.includes(rules)), `${entry.send}: refusedBy`);
+  for (const rules of RULE_SETS) assert.ok(BUZZ_VALIDATION.some((entry) => entry.rules === rules), `no tag checks rule set "${rules}"`);
 });
 
 // The port's own rules, on events written here to pin what Buzz's source says.
 test("the port refuses what validation.rs refuses", () => {
-  for (const { tag } of BUZZ_VALIDATION) {
+  for (const { tag } of BUZZ_VALIDATION.filter((entry) => entry.rules !== "unchecked")) {
     const ok = (input, via) => checkSend(tag, input, { via }).ok;
     const h = ["h", CHANNEL];
     assert.equal(ok({ kind: 9, content: "hi", tags: [h] }), true);
@@ -378,6 +390,19 @@ test("the port refuses what validation.rs refuses", () => {
     assert.equal(checkSend(tag, { kind: 1078, content: "x", tags: [] }, { via: "agent" }).rule, "unknown to Buzz");
     assert.equal(checkSend(tag, { kind: 1078, content: "x", tags: [] }).rule, "outbox.ts send", "the outbox does not write kind 1078");
   }
+  // NIP-TT thread titles on an edit: from v1.0.16-preview.13 (RULE_SETS).
+  const titled = { kind: 40003, content: "hi", tags: [["h", CHANNEL], ["e", hex(1)], ["thread-title", "1"]] };
+  assert.equal(checkSend("v1.0.17", titled).ok, false);
+  assert.equal(checkSend("v1.0.19", titled).ok, true);
+});
+
+test("before validation.rs, Buzz signed 9, 40003 and 30315 unchecked", () => {
+  const ok = (input, via) => checkSend("desktop-v1.0.12", input, { via }).ok;
+  assert.equal(ok({ kind: 9, content: "hi", tags: [["e", hex(1), "", "review"]] }), true);
+  assert.equal(ok({ kind: 30315, content: "{}", tags: [["d", "enrichlayer.x"]] }), true);
+  assert.equal(ok({ kind: 9, content: " ", tags: [["h", CHANNEL]] }), false, "the outbox still refuses an empty message");
+  assert.equal(ok({ kind: 45010, content: "x".repeat(40_000), tags: [] }), false, "and an input over 32 KiB");
+  assert.equal(checkSend("desktop-v1.0.12", { kind: 1078, content: "x", tags: [] }, { via: "agent" }).rule, "unknown to Buzz");
 });
 
 // A send call anywhere in a plugin's src/ (not its copy of the standard) must be a site in SENDS.
