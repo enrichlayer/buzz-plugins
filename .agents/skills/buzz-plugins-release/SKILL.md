@@ -63,7 +63,16 @@ EL Hub supports two release roles in `enrichlayer/buzz-plugins`:
 Run these steps **only** when the operator explicitly instructs you to add/promote to `Stable`:
 
 1. Ensure `development`'s latest `managed-policy` CI run is green.
-2. Merge or fast-forward `main` to the approved `development` commit and run checks:
+2. On a Mac that has run the Bleeding edge build (Buzz open, signed in, after the plugins' normal use), check Buzz's
+   outbox. It reads a copy of Buzz's storage and never writes to it:
+   ```sh
+   npm run outbox:check
+   ```
+   Exit 1 means one of our plugins has a failed or unknown send outstanding: Buzz refused something we send, or a
+   plugin leaves its failures behind (AGENTS.md, Sending events through Buzz). **Do not promote while it exits 1**;
+   find the send and fix it on `development` first. Exit 2 means the outbox could not be read: say so, do not count it
+   as a pass.
+3. Merge or fast-forward `main` to the approved `development` commit and run checks:
    ```sh
    git fetch origin
    git checkout main
@@ -74,12 +83,12 @@ Run these steps **only** when the operator explicitly instructs you to add/promo
    npm test
    git push origin main
    ```
-3. Wait for `managed-policy` on `main` to finish green (publishes to `managed-policy`, reaching everyone on `Stable` within 5 minutes):
+4. Wait for `managed-policy` on `main` to finish green (publishes to `managed-policy`, reaching everyone on `Stable` within 5 minutes):
    ```sh
    gh run list --repo enrichlayer/buzz-plugins --branch main --limit 3
    ```
-4. Tag released plugin versions on `main`:
+5. Tag released plugin versions on `main`:
    ```sh
    npm run release:tag
    ```
-5. If `enrich/` changed in this `Stable` release, publish it to the public `enrichlayer/EnrichLayer-Buzz-Plugin` repository (`npm run publish:enrich -- <path-to-public-clone>`).
+6. If `enrich/` changed in this `Stable` release, publish it to the public `enrichlayer/EnrichLayer-Buzz-Plugin` repository (`npm run publish:enrich -- <path-to-public-clone>`).

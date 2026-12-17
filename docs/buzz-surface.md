@@ -5,7 +5,7 @@ it (`.agents/skills/buzz-release-check/SKILL.md`). Built by reading each plugin'
 `src/standard/`), and each Buzz path read with `git show v1.0.19:<path>` in a clone of block/buzz-app.
 
 - **Checked at:** Buzz `v1.0.19` (Dec 17, 2026). `src-tauri/src/relay/validation.rs` is identical at
-  `v1.0.20-preview.6`. Line numbers are at `v1.0.19`.
+  `v1.0.20-preview.6` and `v1.0.20-preview.10`. Line numbers are at `v1.0.19`.
 - **Status words:** *Passes* (the source says Buzz accepts it), *Refused* (the source says Buzz refuses it), *unverified*
   (not traced to the end, or defined outside block/buzz-app). Nothing here was run on a real Buzz.
 - **Not covered:** the relay server's own checks. Its source is not in block/buzz-app.
@@ -46,7 +46,12 @@ then signs it with `relay_sign` (`src-tauri/src/relay.rs:355`), which calls `val
 (`src-tauri/src/relay/validation.rs:42`). A refusal there happens after `send` returned an id: the event stays in the
 outbox as failed until someone dismisses it. The browser host's broker (`browser-host/relay-broker.mjs`) has the same
 rules (`validMessageTemplate` :643, `validStatusTemplate` in `browser-host/user-status.mjs`, write kinds :2124, 45010
-only with `artifactSupport` :2139).
+only with `artifactSupport` :2139). Before signing, the outbox adds a `client-id` tag to every input (and an `ms`
+tag to a channel row such as kind 9; `outbox.ts:1340-1341`): those tags are part of what `validate_event_at` checks.
+
+`test/send-contract.test.mjs` (in `npm test`) builds every send below with the plugin's own code and runs it through
+a port of these rules (`test/buzz-validation.mjs`, read at the tags in its `BUZZ_VALIDATION`). A send it finds refused
+must be listed in its `KNOWN_REFUSED`, and a send call it does not know fails it.
 
 `session.messages.send/reply/edit` and `conversation.publish` build the tags in Buzz, so their events follow Buzz's own
 shape. An agent tool's `client.publish` (`src/buzz-mcp/client.ts:225`) signs as the agent, not through `relay_sign`;
@@ -54,11 +59,11 @@ which checks apply there is unverified.
 
 | # | Plugin | Kind | Tags and content | Sent from | Buzz path | Buzz's rule at v1.0.19 | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | hub | 30315 | `["d","enrichlayer.hub/status"]`, JSON report | `hub/src/status-reporter.ts:66`, `hub/src/report.ts:229` | outbox → `relay_sign` | `validation.rs:151` → `valid_status` (:574): only tags d, emoji, expiration, at most 3; d must be `general` (:613); content at most 100 UTF-16 units (`STATUS_TEXT_LIMIT` :21), no newline | **Refused** since 1.0.16 (d not `general`). EL Hub 2.1.2 dismisses its own failures and stops after a refusal ([postmortem](postmortems/2026-12-16-status-reports-filled-outbox.md)) |
-| 2 | hub | 30315 | `["d","enrichlayer.hub/not-people"]`, JSON | `hub/src/people.ts:74`, sent `hub/src/report.ts:283` | outbox → `relay_sign` | same as #1 | **Refused**, dismissed after (`report.ts:288`) |
-| 3 | enrich | 30315 | `["d","enrichlayer.enrich/lookup:<key>"]`, JSON profile up to 30,000 bytes | `enrich/src/team.ts:77-83`, sent `enrich/src/team-sync.ts:109` | outbox → `relay_sign` | same as #1 | **Refused** since 1.0.16. Sharing is on by default (`enrich/src/settings.ts` `readTeamSharing`); Enrich never dismisses, so each shared lookup leaves failed outbox entries |
-| 4 | enrich | 30315 | `["d","enrichlayer.enrich/lookups"]`, JSON index | `enrich/src/team.ts:89`, sent `team-sync.ts:111` | outbox → `relay_sign` | same as #1 | **Refused**, not dismissed |
-| 5 | enrich | 30315 | `["d","enrichlayer.enrich/lookup:<key>"]`, company JSON | `enrich/src/team.ts:176-180`, sent `team-sync.ts:131` | outbox → `relay_sign` | same as #1 | **Refused**, not dismissed |
+| 1 | hub | 9 | built by Buzz, text starting `EL Hub status:` and a JSON report, in `#el-hub-status` | `hub/src/status-reporter.ts:135` (content `hub/src/status-channel.ts:87` `statusMessageContent`) | `messages.send` | `validation.rs:280` | Passes. Off since EL Hub 2.2.1 (`statusChannelReporting`, `hub/src/status-channel.ts`); the code stays. Before 2.2.0 EL Hub sent the report as kind 30315 `["d","enrichlayer.hub/status"]`, refused since 1.0.16 ([postmortem](postmortems/2026-12-16-status-reports-filled-outbox.md)) |
+| 2 | hub | 30315 | `["d","enrichlayer.hub/not-people"]`, JSON | `hub/src/people.ts:73` `notPeopleEventInput`, sent `hub/src/report.ts:237` (`publishNotPeople` :297) | outbox → `relay_sign` | `validation.rs:151` → `valid_status` (:574): only tags d, emoji, expiration, at most 3; d must be `general` (:613); content at most 100 UTF-16 units (`STATUS_TEXT_LIMIT` :21), no newline. The outbox adds a `client-id` tag to every send (`outbox.ts:1340`), so no 30315 sent through the outbox passes, whatever its d | **Refused**, dismissed after a failed save and at start (`clearStaleReports`) |
+| 3 | enrich | 30315 | `["d","enrichlayer.enrich/lookup:<key>"]`, JSON profile up to 30,000 bytes | `enrich/src/team.ts:76` `lookupEvent`, sent `enrich/src/team-sync.ts:216` | outbox → `relay_sign` | same as #2 | **Refused** since 1.0.16. Sharing is on by default (`enrich/src/settings.ts` `readTeamSharing`); Enrich dismisses its failed shares and stops sharing in that community after a refusal (`team-sync.ts` `watchShare`, `clearFailedShares`, `TEAM_SHARE_REFUSED_STORAGE`) |
+| 4 | enrich | 30315 | `["d","enrichlayer.enrich/lookups"]`, JSON index | `enrich/src/team.ts:89` `indexEvent`, sent `team-sync.ts:218` | outbox → `relay_sign` | same as #2 | **Refused**, as #3 |
+| 5 | enrich | 30315 | `["d","enrichlayer.enrich/lookup:<key>"]`, company JSON | `enrich/src/team.ts:180` `companyLookupEvent`, sent `team-sync.ts:239` | outbox → `relay_sign` | same as #2 | **Refused**, as #3 |
 | 6 | coding | 45010 | `ar`, `d`, `h`, `type`, `title`, `op=update`, `prev`, `root`, carried tags; JSON | `coding/src/questions-buzz.ts:200` (tags `questions-protocol.ts:248`) | outbox → `relay_sign` | `validation.rs:177`: `created_at` safe, content at most 256 KiB (`ARTIFACT_CONTENT_BYTES`, `crates/agent-controller/src/app_agent.rs:34`); outbox caps the whole input at 32 KiB (`OUTBOX_INPUT_MAX_BYTES`, `src/features/relay/budget.ts:1`, `outbox.ts:1269`) | Passes under 32 KiB |
 | 7 | coding | 45010 | `ar`, `d`, `h`, `type`, `title`, `op=create`, `root`; JSON | `coding/src/coding-question.ts:109` (agent tool) | `client.publish`, agent key | unverified | unverified |
 | 8 | coding | 9 | `["h",ch]`, `["e",root,"","reply"]`, `["t",plan]` or none, `["d",key]` | `coding/src/coding-question.ts:185`, `coding/src/plan.ts:265` (agent tool) | `client.publish`, agent key | if checked like `validation.rs:333`: one `reply` reference passes | unverified path; tags pass the desktop rule |

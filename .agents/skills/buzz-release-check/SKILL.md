@@ -103,6 +103,25 @@ git show $NEW:browser-host/relay-broker.mjs | grep -n 'writeKinds' -A20
 - Its arm in `validate_event_at` accepts our tags and content. A kind with no arm falls to `_ =>` and is refused.
 - The sizes still fit (`MESSAGE_CONTENT_BYTES`, `OUTBOX_INPUT_MAX_BYTES`, `ARTIFACT_CONTENT_BYTES`).
 
+**The send contract test.** `test/buzz-validation.mjs` ports these rules, and `test/send-contract.test.mjs` (in
+`npm test`) runs every send our plugins make, built by their own code, through the port. `BUZZ_VALIDATION` in the port
+names the Buzz tags it was read from, each with the sha256 of `validation.rs` there. Update it on every release:
+
+```sh
+git show $NEW:src-tauri/src/relay/validation.rs | shasum -a 256   # compare with BUZZ_VALIDATION
+LAST=v1.0.20-preview.10   # the newest tag in BUZZ_VALIDATION
+git diff $LAST $NEW -- src-tauri/src/relay/validation.rs src-tauri/src/relay.rs src/features/relay/outbox.ts \
+  src/features/relay/native.ts src/features/relay/messages.ts src/features/relay/membership.ts src/features/relay/budget.ts
+```
+
+- Same hash and no change the port relies on (the outbox's write kinds and the tags it adds, Buzz's message builders):
+  add `NEW` with its hash to `BUZZ_VALIDATION`.
+- Otherwise read `validation.rs` at `NEW` against the port, rule by rule for every kind our plugins send, and update
+  the port with the function and tag in its comment. Where `NEW` differs from a tag the team still runs, keep both rules
+  and choose by tag in `checkSend`; drop a tag once nobody runs it. Then add `NEW` with its hash.
+- Run `npm test -- test`. A send `NEW` refuses goes into the verdict below. It goes into `KNOWN_REFUSED` only with
+  the reason it cannot fill the outbox; the table only shrinks otherwise.
+
 Worked example (the check that broke EL Hub): EL Hub sends kind 30315 with tags `[["d","enrichlayer.hub/status"]]` and
 JSON content (`hub/src/status-reporter.ts:66`). At `desktop-v1.0.16` and later, `validate_event_at` sends 30315 to
 `valid_status` (`validation.rs:151` at v1.0.19). That sets `has_general` only for a d tag equal to `general`, and
