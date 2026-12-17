@@ -9,7 +9,7 @@ import { clock, day, rootPosts } from "./roster";
 import type { ClaimedMessage } from "./standard/shared-slots";
 import { TEAM_DAILY_SAME_AS } from "./team-daily";
 import type { HostChannel, HostContext, RelaySession, VisibleEvent } from "./types";
-import { WEEK_READ_LIMIT, weekName } from "./week";
+import { WEEK_READ_LIMIT, weekDates, weekName } from "./week";
 
 export const STANDUPS_PAGE_ICON =
   "data:image/svg+xml," +
@@ -42,14 +42,11 @@ export function viewerAuthorKeys(viewer: string): string[] {
 }
 
 /** Monday..Sunday YYYY-MM-DD dates for the week `weeksBack` (0 = this week, 1 = last week, 2 = week before) at `now`. */
-export function weekSpanDates(now: Date, weeksBack: number): { weekdays: string[]; allDays: string[]; mondayStartSec: number } {
+export function weekSpanDates(now: Date, weeksBack: number): { allDays: string[]; mondayStartSec: number } {
   const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7) - weeksBack * 7, 12);
-  const allDays = [0, 1, 2, 3, 4, 5, 6].map((offset) =>
-    day(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset, 12)),
-  );
+  const allDays = weekDates(monday);
   const mondayMidnight = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate());
   return {
-    weekdays: allDays.slice(0, 5),
     allDays,
     mondayStartSec: Math.floor(mondayMidnight.getTime() / 1000) - 26 * 3600,
   };
@@ -109,7 +106,7 @@ export function buildReviewWeeks({
   }
 
   return WEEK_TITLES.map((title, weeksBack) => {
-    const { weekdays, allDays } = weekSpanDates(now, weeksBack);
+    const { allDays } = weekSpanDates(now, weeksBack);
     const days: ReviewDayEntry[] = [];
     for (const d of [...allDays].reverse()) {
       const entry = byDate.get(d);
@@ -119,7 +116,7 @@ export function buildReviewWeeks({
     }
     return {
       title,
-      rangeLabel: weekName(weekdays),
+      rangeLabel: weekName(allDays, days[0]?.date),
       days,
     };
   });

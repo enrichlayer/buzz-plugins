@@ -127,12 +127,14 @@ test("a Friday night: where it is already Saturday, Friday is missed, not open",
   } finally { clockMs = RealDate.UTC(2026, 11, 9, 15, 0); }
 });
 
-test("a Sunday shows the week that just ended, weekdays only", async () => {
+test("a weekend check-in extends only that person’s week and empty weekends do not count", async () => {
   clockMs = RealDate.UTC(2026, 11, 13, 12, 0);
   try {
-    const view = await panel([post("1", "pk-bo", at(7, 9)), post("2", "pk-bo", at(9, 9)), post("3", "pk-bo", at(12, 9))]);
+    const view = await panel([post("1", "pk-bo", at(7, 9)), post("2", "pk-bo", at(9, 9)), post("3", "pk-bo", at(12, 9)),
+      post("4", "pk-bo", at(13, 0, 30), OUT)]);
     assert.equal(described(view.container)["Bo Lind"],
-      "This week, Dec 7 to 11: 2 of 5 days. Mon checked in 9:00 AM, not checked out; Tue did not check in; Wed checked in 9:00 AM, not checked out; Thu did not check in; Fri did not check in.");
+      "This week, Dec 7 to 12: 3 of 6 days. Mon checked in 9:00 AM, not checked out; Tue did not check in; Wed checked in 9:00 AM, not checked out; Thu did not check in; Fri did not check in; Sat checked in 9:00 AM, checked out 12:30 AM.");
+    assert.match(described(view.container)["Cy Moss"] ?? "", /Dec 7 to 11: 0 of 5 days/);
     await view.unmount();
   } finally { clockMs = RealDate.UTC(2026, 11, 9, 15, 0); }
 });

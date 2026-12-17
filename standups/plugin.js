@@ -6198,7 +6198,7 @@ function registerStandupSettings({ ctx, reminders }) {
 			checked: settings.enabled,
 			onCheckedChange: (checked) => reminders.set({ enabled: checked })
 		}), h(uiControls.Switch, {
-			label: "Monday through Friday only",
+			label: "Show reminders on weekdays only",
 			checked: settings.weekdaysOnly,
 			disabled: !settings.enabled,
 			onCheckedChange: (checked) => reminders.set({ weekdaysOnly: checked })
@@ -6270,7 +6270,7 @@ function registerStandupSettings({ ctx, reminders }) {
 	} catch {}
 }
 // src/week.ts
-/** The Monday to Friday dates (YYYY-MM-DD) of the week to show at now, on this device: this week, or on a weekend the one just ended. */
+/** The seven dates of the week containing now, starting on Monday in device local time. */
 function weekDates(now) {
 	const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7, 12);
 	return [
@@ -6278,7 +6278,9 @@ function weekDates(now) {
 		1,
 		2,
 		3,
-		4
+		4,
+		5,
+		6
 	].map((offset) => day(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset, 12)));
 }
 /** Unix seconds to read the week's posts from: that Monday's start here, less 26 hours for people up to a day ahead. */
@@ -6287,12 +6289,12 @@ function weekSince(now) {
 	return Math.floor(new Date(year, month - 1, date).getTime() / 1e3) - 93600;
 }
 /** The week's name, for example "Dec 1 to 5", or "Nov 29 to Dec 3" across a month. */
-function weekName(dates) {
+function weekName(dates, latestActivity) {
 	const at = (date) => {
 		const [y, m, d] = date.split("-").map(Number);
 		return new Date(y, m - 1, d, 12);
 	};
-	const first = at(dates[0]), last = at(dates[4]);
+	const first = at(dates[0]), last = at(latestActivity && latestActivity > dates[4] ? latestActivity : dates[4]);
 	const end = first.getMonth() === last.getMonth() ? String(last.getDate()) : last.toLocaleDateString([], {
 		month: "short",
 		day: "numeric"
@@ -6329,7 +6331,7 @@ function personWeek(roots, keys, tz, dates, now, dailyId, readFrom, ownCheckIn) 
 			standup,
 			checkOut
 		};
-	});
+	}).filter((entry, index) => index < 5 || entry.state === "in");
 }
 /** Days checked in, of the days so far that the read covers. */
 function weekCount(days) {
@@ -6355,18 +6357,9 @@ function viewerAuthorKeys(viewer) {
 /** Monday..Sunday YYYY-MM-DD dates for the week `weeksBack` (0 = this week, 1 = last week, 2 = week before) at `now`. */
 function weekSpanDates(now, weeksBack) {
 	const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7 - weeksBack * 7, 12);
-	const allDays = [
-		0,
-		1,
-		2,
-		3,
-		4,
-		5,
-		6
-	].map((offset) => day(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset, 12)));
+	const allDays = weekDates(monday);
 	const mondayMidnight = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate());
 	return {
-		weekdays: allDays.slice(0, 5),
 		allDays,
 		mondayStartSec: Math.floor(mondayMidnight.getTime() / 1e3) - 93600
 	};
@@ -6413,7 +6406,7 @@ function buildReviewWeeks({ events, viewerKeys, dailyId, now, ownToday }) {
 		}
 	}
 	return WEEK_TITLES.map((title, weeksBack) => {
-		const { weekdays, allDays } = weekSpanDates(now, weeksBack);
+		const { allDays } = weekSpanDates(now, weeksBack);
 		const days = [];
 		for (const d of [...allDays].reverse()) {
 			const entry = byDate.get(d);
@@ -6425,7 +6418,7 @@ function buildReviewWeeks({ events, viewerKeys, dailyId, now, ownToday }) {
 		}
 		return {
 			title,
-			rangeLabel: weekName(weekdays),
+			rangeLabel: weekName(allDays, days[0]?.date),
 			days
 		};
 	});
@@ -6798,12 +6791,12 @@ var TODAY_PANEL_CSS = `
 .el-today-status[role=alert] { color: var(--text-danger, #a9252c); }
 /* The week card on hover or focus: Buzz's preview card (components.css .buzz-preview-card): the popover surface and
    shadow, the container radius, 18rem at most, never in the way of a click. */
-.el-today-week { position: absolute; z-index: 1; left: var(--space-2, .5rem); box-sizing: border-box; display: grid; gap: var(--space-2, .5rem); width: max-content; max-width: min(18rem, calc(100% - var(--space-4, 1rem))); padding: var(--space-3, .75rem) var(--space-4, 1rem); border: 1px solid transparent; border-radius: var(--radius-container, 1rem); background: var(--surface-popover, #ffffff); box-shadow: var(--shadow-popover, 0 0 0 1px rgba(0, 0, 0, 0.06), 0 2px 4px rgba(0, 0, 0, 0.04), 0 12px 32px -4px rgba(0, 0, 0, 0.14)); color: var(--text-standard, #0f0f0f); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); animation: el-today-week-in var(--duration-state, 150ms) var(--easing-state, ease); }
+.el-today-week { position: absolute; z-index: 1; left: var(--space-2, .5rem); box-sizing: border-box; display: grid; gap: var(--space-2, .5rem); width: max-content; max-width: min(22rem, calc(100% - var(--space-4, 1rem))); padding: var(--space-3, .75rem) var(--space-4, 1rem); border: 1px solid transparent; border-radius: var(--radius-container, 1rem); background: var(--surface-popover, #ffffff); box-shadow: var(--shadow-popover, 0 0 0 1px rgba(0, 0, 0, 0.06), 0 2px 4px rgba(0, 0, 0, 0.04), 0 12px 32px -4px rgba(0, 0, 0, 0.14)); color: var(--text-standard, #0f0f0f); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); animation: el-today-week-in var(--duration-state, 150ms) var(--easing-state, ease); }
 .el-today-week-above { transform: translateY(-100%); }
 .el-today-week p { margin: 0; color: var(--text-subtle, #525252); }
 .el-today-week .el-today-week-head { color: var(--text-standard, #0f0f0f); }
 .el-today-week-head strong { font-weight: 500; }
-.el-today-days { display: grid; grid-template-columns: auto repeat(5, minmax(2rem, 1fr)); gap: var(--space-2, .5rem); margin: 0; padding: 0; list-style: none; text-align: center; }
+.el-today-days { display: grid; grid-template-columns: auto; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); column-gap: var(--space-1, .25rem); margin: 0; padding: 0; list-style: none; text-align: center; }
 .el-today-days li { display: grid; grid-template-rows: auto var(--space-6, 1.5rem) var(--space-6, 1.5rem) auto; align-content: start; justify-items: center; align-items: center; gap: var(--space-1, .25rem); color: var(--text-subtle, #525252); }
 .el-today-days .el-today-days-legend { justify-items: start; }
 /* A day's check-in and check-out marks; a mark with a post is a link to it, with Buzz's icon-button hover and focus. */
@@ -7012,7 +7005,7 @@ function dayWords(d, tz) {
 }
 function weekWords(dates, days, tz) {
 	const { checked, of } = weekCount(days);
-	return "This week, " + weekName(dates) + ": " + checked + " of " + of + " days. " + days.map((d) => dayWords(d, tz)).join("; ") + "." + (days.some((d) => d.state === "unknown") ? " Earlier days unknown." : "");
+	return "This week, " + weekName(dates, days.at(-1)?.date) + ": " + checked + " of " + of + " days. " + days.map((d) => dayWords(d, tz)).join("; ") + "." + (days.some((d) => d.state === "unknown") ? " Earlier days unknown." : "");
 }
 /** The check-out mark: an arrow out of a door; a short dash where there is none. */
 var OUT_PATH = "M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4 M16 17l5-5-5-5 M21 12H9";
@@ -7084,7 +7077,7 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCa
 		}, [session, dailyId]);
 		return read;
 	}
-	/** A person's week as the hover card draws it: the week's name and count, then Mon to Fri with icons. */
+	/** A person's week as the hover card draws it: the week's name and count, then the displayed days with icons. */
 	const icon = (path, className) => h("svg", {
 		viewBox: "0 0 24 24",
 		fill: "none",
@@ -7096,7 +7089,7 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCa
 		"aria-hidden": true
 	}, h("path", { d: path }));
 	/**
-	* A person's week as the hover card draws it: the week's name and count, then Mon to Fri, each with its check-in mark
+	* A person's week as the hover card draws it: the week's name and count, then the displayed days, each with its check-in mark
 	* and its check-out mark. A day's check-in and check-out are links that reveal that message in the channel.
 	*/
 	function WeekCard({ dates, days, outsideNote, tz, channelId, place, reveal: show, keep, release, leave, close }) {
@@ -7121,7 +7114,7 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCa
 			onMouseLeave: release,
 			onBlur: leave,
 			onKeyDown: close
-		}, h("p", { className: "el-today-week-head" }, h("strong", null, weekName(dates)), count ? " · " + count.checked + " of " + count.of + " days" : null), days ? h("ol", { className: "el-today-days" }, h("li", {
+		}, h("p", { className: "el-today-week-head" }, h("strong", null, weekName(dates, days?.at(-1)?.date)), count ? " · " + count.checked + " of " + count.of + " days" : null), days ? h("ol", { className: "el-today-days" }, h("li", {
 			key: "legend",
 			className: "el-today-days-legend",
 			"aria-hidden": true
@@ -7266,7 +7259,7 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCa
 			key: "avatar:" + (picture ?? ""),
 			name: row.name,
 			src: picture
-		}), h("div", null, h("h2", null, row.name, row === roster.mine && " (you)"), h("p", null, weekName(dates) + " · " + checked + " of " + of + " days"))), openError && h("p", {
+		}), h("div", null, h("h2", null, row.name, row === roster.mine && " (you)"), h("p", null, weekName(dates, days.at(-1)?.date) + " · " + checked + " of " + of + " days"))), openError && h("p", {
 			role: "alert",
 			className: "el-today-status"
 		}, openError), h("ol", { className: "el-today-person-days" }, [...days].reverse().filter((d) => d.state !== "future").map((d) => h("li", {

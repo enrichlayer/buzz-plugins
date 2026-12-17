@@ -41,7 +41,7 @@ status above the channel.
    day they checked in, a cross for a day they did not, a clock for today if they have not yet, a dot for days still to
    come, and the red mark on a day they reported a blocker; under each day, a door mark if they checked out and a dash if
    not. Click a day's check-in or check-out mark (or Tab to it from the person's row) to see that message in the
-   channel; the card stays open while you move into it, and Escape closes it. On a weekend it shows the week that just ended. Click a
+   channel; the card stays open while you move into it, and Escape closes it. Weekend days appear when the person checked in. Empty weekends do not count as missed. Click a
    person to open their own tab beside Today (Today stays open): this week's days, newest first, each with its
    check-in and check-out times and the standup itself, **Show in channel** to find it in the channel, and **Show
    check-out in channel** on a day they checked out. Where Buzz
@@ -105,10 +105,10 @@ and nothing is fetched.
 - **Standups sidebar & reminders** (Settings → Plugins → Standups, stored under `enrichlayer.standups.reminders`):
   - **Show Standups widget in left sidebar** (on by default): shows or hides the compact **Standups** card in Buzz's
     left sidebar immediately without restarting Buzz.
-  - **Color reminders when check-in or check-out is due** (on by default, **Monday through Friday only** by default):
+  - **Color reminders when check-in or check-out is due** (on by default, **Show reminders on weekdays only** by default):
     turns **Check in** orange at **10:00 AM** local time and red past **12:00 PM** local time while you have not checked
     in today, and turns **Check out** orange at **5:00 PM** local time and red past **7:00 PM** local time while you are
-    checked in and have not checked out yet. All four local times, the **Monday through Friday only** switch, and the
+    checked in and have not checked out yet. All four local times, the **Show reminders on weekdays only** switch, and the
     reminder switch can be changed in Settings. "Today", the weekday and the four times are always this device's own
     clock and time zone, for each person separately, whatever day the team roster keeps (Control Panel's roster is on
     the UTC day). A check-out you post after midnight closes yesterday's check-in, so it does not mark today checked
