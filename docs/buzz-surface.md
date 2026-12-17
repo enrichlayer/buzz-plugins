@@ -129,7 +129,7 @@ navigation conversation`; standups `react conversation pages relay navigation ho
 | session | `artifacts.sync/follow` | coding review | `session.ts:4251` |
 | session | `messages.send/reply/edit` | send: hub standups; reply: alerts annotations coding; edit: standups | `session.ts:3778`; `src/features/relay/messages.ts:634`, `:817`, `:874` |
 | session | `outbox.send/snapshot/subscribe/observeSend/supports` | coding enrich hub review standups | `src/features/relay/outbox.ts:102`, `:77`, `:78`, `:81`, `:82` (impl :1443); `session.ts:4152` |
-| session | `outbox.dismiss` | hub (`hub/src/report.ts:247`, untyped cast) | `outbox.ts:164`, impl :1728 |
+| session | `outbox.dismiss` | hub (`hub/src/outbox-watch.ts` `dismissSettled`, the outbox watch's sweep) enrich (`enrich/src/team-sync.ts:92`) | `outbox.ts:164`, impl :1728 |
 | agent tool client | `publish`, `query`, `pubkey`, `signal`; ToolContext | coding | `src/buzz-mcp/client.ts:225` (publish), context :263 (from `shared/standard/host.ts` comments) |
 | conversation | `registerMessage` | alerts annotations coding deck review | `src/features/conversation/service.tsx:114`, provided :323 |
 | conversation | `registerAccessory`, `registerTool` | accessory: coding enrich review; tool: coding | `service.tsx:119`, `:121` |
@@ -195,7 +195,7 @@ is read only by the postmortem skill, from a copy.
 
 | Limit | Value at v1.0.19 | Where | Who is near it |
 | --- | --- | --- | --- |
-| Outstanding outbox operations | 256; every send refused beyond it | `src/features/relay/outbox.ts:324` (`MAX_PENDING`), check :1272 | every plugin that sends; hub and enrich leave refused 30315 events (#1-5) |
+| Outstanding outbox operations | 256; every send refused beyond it | `src/features/relay/outbox.ts:324` (`MAX_PENDING`), check :1272 | every plugin that sends; hub and enrich leave refused 30315 events (#1-5), which EL Hub's outbox watch dismisses; it warns at half (`BUZZ_MAX_PENDING` in `hub/src/outbox-watch.ts`) |
 | Outbox input size | 32 KiB for the whole input (kind, content, tags) | `src/features/relay/budget.ts:1`, `outbox.ts:1269` | enrich (`TEAM_EVENT_MAX_BYTES` 30,000, `enrich/src/team.ts:31`), coding 45010 (#6), review bundle verdicts (textarea `maxLength` 60,000, `review/src/decisions.ts`) |
 | Message content | 32 KiB, not blank, one `h` tag | `src-tauri/src/relay/validation.rs:15`, :280 | all kind 9 / 40003 senders |
 | Kind 9 references | none, one `reply`, or `root` + different `reply`; e tags are 4 items with empty relay | `validation.rs:333-343` | review (#16-21) |

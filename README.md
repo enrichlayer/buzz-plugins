@@ -71,8 +71,23 @@ The EL Hub page has these parts, top to bottom:
 | **Readiness** | Credentials and local services: machine checks (Operator), the Linear connection, team agent roles (Provision). Each row shows the last result the plugin recorded in this window and opens the page that runs the check. It opens by itself when something needs attention. |
 | **Team status** | Who on the team is set up (see below). |
 | **Share a setup report** | A plain-text summary of this computer's plugins to copy or send to a channel. Only plugin names, states and short revisions. |
-| **Diagnostics** | Technical details for troubleshooting. |
+| **Diagnostics** | Technical details for troubleshooting, with **Sends Buzz refused** and the outbox's totals (see below). |
 | **Manage plugins**, **Browse channels** | Buzz's plugin settings, and the community's open channels to preview or join. |
+
+**Outbox watch.** Buzz keeps every send it could not deliver in its outbox
+until someone retries or removes it, and at 256 outstanding items it stops
+sending anything, chat messages included. On every computer EL Hub removes the
+sends our plugins make in the background (kind 30315 with a `d` tag starting
+`enrichlayer.`) once they have failed or gone unconfirmed: at start, a few
+seconds after the outbox changes and every 15 minutes. It never removes a chat
+message, a send still in flight or anything another plugin or Buzz sent. It
+records the latest 50 sends of our plugins that Buzz refused (when, plugin,
+kind, `d` tag or channel, Buzz's error, the Buzz and EL Hub versions; never a
+message's text), shown in **Diagnostics** under **Sends Buzz refused** with the
+outbox's totals. At 128 unsent items the top of the EL Hub page says so and EL
+Hub sends one notification a day. On **Bleeding edge** only, a new refusal of a
+team plugin's send also sends a notification (at most once a day per plugin),
+so it is caught before the build is promoted to Stable.
 
 ### Plugins we no longer use
 

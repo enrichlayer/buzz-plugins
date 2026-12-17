@@ -14,12 +14,11 @@ import { errText } from "./diagnostics";
 import { LINEAR_KEY, nextLinearSeen, readLinearSeen, writeLinearSeen } from "./linear";
 import { MOBILE_KEY, MOBILE_LEASE_KIND, MOBILE_READ_GAP_MS, MOBILE_READ_LIMIT, MOBILE_READ_TIMEOUT_MS, mobileLeaseSummary, nextMobileSeen, readMobileSeen, writeMobileSeen } from "./mobile";
 import { buildStatusPayload } from "./payload";
-import { NOT_PEOPLE_D } from "./people";
-import { clearStaleReports, clearStaleStatusMessages, confirmSend, landedAnyway, readConfirmed } from "./report";
+import { clearStaleStatusMessages, confirmSend, landedAnyway, readConfirmed } from "./report";
 import { service } from "./runtime";
 import { readStored, writeStored } from "./standard/storage";
 import { STATUS_MESSAGE_KIND, findStatusChannel, statusChannels, statusMessageContent, statusChannelReporting } from "./status-channel";
-import { REPORT_DEBOUNCE_MS, REPORT_KEY, REPORT_REFRESH_MS, REPORT_REFUSED_KEY, STATUS_D, STATUS_KIND, isHex, FIRST_REPORT_RETRY_MS, FIRST_REPORT_WAIT_MS } from "./status-report";
+import { REPORT_DEBOUNCE_MS, REPORT_KEY, REPORT_REFRESH_MS, REPORT_REFUSED_KEY, isHex, FIRST_REPORT_RETRY_MS, FIRST_REPORT_WAIT_MS } from "./status-report";
 
 declare const VERSION: string;
 
@@ -80,11 +79,8 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
     const outbox = session?.outbox;
     const viewer = session?.viewer;
     if (!session || typeof outbox?.send !== "function" || !isHex(viewer)) return setReport("no relay session");
-    // Before anything is sent: earlier reports that were refused must not fill Buzz's outbox (clearStaleReports), the
-    // kind 30315 ones older EL Hubs sent as well as this EL Hub's status messages.
-    clearStaleReports(outbox, STATUS_KIND, STATUS_D);
-    // A hidden-agents list an earlier save could not publish (report.ts publishNotPeople) is cleared here too.
-    clearStaleReports(outbox, STATUS_KIND, NOT_PEOPLE_D);
+    // Before anything is sent: this EL Hub's earlier status messages that were refused must not fill Buzz's outbox
+    // (the kind 30315 reports older EL Hubs sent are the outbox watch's, outbox-watch.ts).
     clearStaleStatusMessages(outbox, statusChannelIdsOf(session));
     if (!statusChannelReporting()) return setReport("off", 0, "status reports are switched off in this version");
     // The first report waits for the first silent update run (FIRST_REPORT_WAIT_MS): one message per start, not two.

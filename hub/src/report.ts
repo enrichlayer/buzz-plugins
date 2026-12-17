@@ -4,6 +4,7 @@ import type { RelayEvent, RelaySession } from "./types";
 import { latestReports, parseArchived, parseRoster } from "./buzz-entry";
 import { CATALOG } from "./catalog";
 import { errText } from "./diagnostics";
+import { clearHiddenSends, dismissSettled } from "./outbox-watch";
 import { ageText } from "./format";
 import { utcDate } from "./linear";
 import { AGENT_PROFILE_KIND, CHANNEL_MEMBERS_KIND, MANAGED_AGENT_KIND, NOT_PEOPLE_D, PROFILE_KIND, detectBots, parseProfiles, resolveNotPeople, rosterAdmins } from "./people";
@@ -243,39 +244,16 @@ export function confirmSend(outbox: Outbox, send: EventInput | (() => string), t
 }
 
 /**
- * Removes this person's team status reports that the relay refused or never confirmed from Buzz's outbox, and returns
- * how many. Buzz keeps a failed send until someone retries or dismisses it, and refuses every new send, the person's
- * own messages included, once 256 are outstanding (outbox.ts MAX_PENDING; "Too many outstanding operations"). A
- * report has no message row anyone could dismiss, so the reporter does. Only reports (STATUS_KIND with the
- * STATUS_D tag) that have settled as failed, unconfirmed or refused; a send in flight stays. Never throws.
- */
-export function clearStaleReports(outbox: Outbox | undefined, kind: number, d: string): number {
-  return dismissSettled(outbox, (event) => event.kind === kind && Array.isArray(event.tags) && event.tags.some((tag) => tag?.[0] === "d" && tag[1] === d));
-}
-
-/**
- * The same for this person's status messages (status-channel.ts): a refused or unconfirmed report would otherwise stay
- * in Buzz's outbox and show in the channel as a failed message. Only EL Hub's own reports (isOwnStatusMessage: kind 9,
- * one `h` tag naming one of channelIds, the status channels, no `e` tag, content starting with the report's header); a
- * chat message the person wrote stays, a report they pasted elsewhere too. Never throws.
+ * Removes this person's status messages (status-channel.ts) that the relay refused or never confirmed from Buzz's
+ * outbox, and returns how many: a refused or unconfirmed report would otherwise stay there and show in the channel as
+ * a failed message (Buzz refuses every send once BUZZ_MAX_PENDING are outstanding, outbox-watch.ts). Only EL Hub's
+ * own reports (isOwnStatusMessage: kind 9, one `h` tag naming one of channelIds, the status channels, no `e` tag,
+ * content starting with the report's header); a chat message the person wrote stays, a report they pasted elsewhere
+ * too. Never throws.
  */
 export function clearStaleStatusMessages(outbox: Outbox | undefined, channelIds: readonly string[]): number {
   if (!channelIds.length) return 0;
   return dismissSettled(outbox, (event) => isOwnStatusMessage(event, channelIds));
-}
-
-function dismissSettled(outbox: Outbox | undefined, ours: (event: ReturnType<Outbox["snapshot"]>[number]["event"]) => boolean): number {
-  let items: ReturnType<Outbox["snapshot"]> = [];
-  try { items = outbox?.snapshot?.() ?? []; } catch { return 0; }
-  const dismiss = (outbox as { dismiss?: (id: string) => Promise<void> } | undefined)?.dismiss;
-  if (typeof dismiss !== "function") return 0;
-  let cleared = 0;
-  for (const item of items) {
-    const event = item?.event;
-    if (!event || !ours(event) || !(item.delivery === "failed" || item.delivery === "unknown" || item.refused)) continue;
-    try { void dismiss.call(outbox, event.id).catch(() => {}); cleared++; } catch {}
-  }
-  return cleared;
 }
 
 /**
@@ -306,8 +284,8 @@ export async function publishNotPeople(session: RelaySession | undefined, input:
     return "";
   } catch (error) {
     if (await landedAnyway(session, viewer, error, input.content)) return "";
-    // The failed list must not stay in Buzz's outbox (clearStaleReports).
-    clearStaleReports(outbox, STATUS_KIND, NOT_PEOPLE_D);
+    // The failed list must not stay in Buzz's outbox (clearHiddenSends).
+    clearHiddenSends(outbox);
     return `The relay did not take the change: ${errText(error)}`;
   }
 }

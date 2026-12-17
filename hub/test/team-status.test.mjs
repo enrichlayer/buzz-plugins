@@ -3,7 +3,7 @@ import { mock, test } from "node:test";
 
 import {
   ARCHIVED_KIND, CATALOG, REPORT_REFRESH_MS, REPORT_STALE_MS, ROSTER_KIND, STATUS_D, STATUS_KIND,
-  ageText, apply, loadTeam, buildStatusPayload, buildTeamRows, confirmSend, clearStaleReports, latestReports, parseArchived, parseRoster,
+  ageText, apply, loadTeam, buildStatusPayload, buildTeamRows, confirmSend, latestReports, parseArchived, parseRoster,
   parseStatusEvent, publishDue, readLastReport, reportKey, reportState, teamStatusLine, teamSummary, writeLastReport,
   UPDATE_REFRESH_MS, UPDATE_VERDICT_MS, countStatuses, parsePluginEntry, pluginUpdateState, reportRowState, statusChip, summary,
   updateRefreshDue, LATEST_VERSIONS, VERSION,
@@ -415,24 +415,6 @@ function harness({ outbox, statuses, store = announced(), relayAuthor = "f".repe
   return { store, subs, session, stop: () => cleanups.forEach((c) => c?.()) };
 }
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-
-test("clearStaleReports dismisses only this reporter's settled failures: refused, failed or unconfirmed status reports", () => {
-  const d = ["d", STATUS_D];
-  const items = [
-    { event: { id: "a", kind: STATUS_KIND, tags: [d] }, delivery: "failed", refused: true, error: "Status rejected" },
-    { event: { id: "b", kind: STATUS_KIND, tags: [d] }, delivery: "unknown" },
-    { event: { id: "c", kind: STATUS_KIND, tags: [d] }, delivery: "sending" },
-    { event: { id: "d", kind: STATUS_KIND, tags: [["d", "general"]] }, delivery: "failed" },
-    { event: { id: "e", kind: 9, tags: [] }, delivery: "failed" },
-  ];
-  const dismissed = [];
-  const outbox = { snapshot: () => items, dismiss: async (id) => { dismissed.push(id); } };
-  assert.equal(clearStaleReports(outbox, STATUS_KIND, STATUS_D), 2);
-  assert.deepEqual(dismissed, ["a", "b"], "a send in flight, someone's own status and a chat message stay");
-  assert.equal(clearStaleReports({ snapshot: () => { throw new Error("x"); } }, STATUS_KIND, STATUS_D), 0);
-  assert.equal(clearStaleReports({ snapshot: () => items }, STATUS_KIND, STATUS_D), 0, "a Buzz without dismiss");
-  assert.equal(clearStaleReports(undefined, STATUS_KIND, STATUS_D), 0);
-});
 
 test("a report the relay refuses is dismissed at once, and no report is sent again until EL Hub updates", async (t) => {
   t.after(() => { mock.timers.reset(); delete globalThis.localStorage; });

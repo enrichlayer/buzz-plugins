@@ -6,6 +6,7 @@ import type { JsonObject } from "./standard/json";
 import { CHANNELS_PAGE_ID, PLUGIN_ID, RETIRED } from "./catalog";
 import { button, muted } from "./controls";
 import { createDiagnosticsPanel } from "./diagnostics-panel";
+import { OUTBOX_WARN_AT, outboxFullText } from "./outbox-watch";
 import { isBehind } from "./page-state";
 import { createPluginList } from "./plugin-list";
 import { createReadiness } from "./readiness-view";
@@ -32,6 +33,15 @@ export function createHubPage(app: HubApp) {
       h("button", { ...button(), "data-el-action": "manage-plugins", onClick: async () => setNotice(await buzz.openTarget({ kind: "settings", section: "plugins" }, "Manage plugins")) }, "Manage plugins"),
       h("button", { ...button(), "data-el-action": "browse-channels", onClick: async () => setNotice(await buzz.openTarget({ kind: "page", pluginId: PLUGIN_ID, pageId: CHANNELS_PAGE_ID }, "Browse channels")) }, "Browse channels"),
       notice && h("p", { role: "alert" }, notice));
+  }
+
+  /** Buzz's outbox half full (outbox-watch.ts): how many unsent items it holds and what the person can do. */
+  function OutboxNotice() {
+    app.outbox.useWatch();
+    const outstanding = app.outbox.totals?.outstanding ?? 0;
+    if (outstanding < OUTBOX_WARN_AT) return null;
+    return h("div", { "data-el-notice": "", "data-el-section": "outbox", role: "group", "aria-label": "Unsent items" },
+      h("p", { role: "status" }, outboxFullText(outstanding)));
   }
 
   function HubPage(props: JsonObject) {
@@ -64,6 +74,7 @@ export function createHubPage(app: HubApp) {
             remove > 0 && "Remove the plugins we no longer use. ",
             unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.",
             installed === required && outdated === 0 && pinned === 0 && remove === 0 && "All team plugins are installed. Readiness below checks credentials and local services."))),
+      h(OutboxNotice, null),
       h(ReleaseRole, null),
       h("div", { "data-el-toolbar": "plugins" },
         h("div", null,

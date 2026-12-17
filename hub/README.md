@@ -20,6 +20,17 @@ On macOS, EL Hub updates team plugins without a review, to the versions in the t
 updates runs that now; otherwise it runs 15 seconds after EL Hub starts and checks again every 5 minutes. While a team
 plugin is missing, EL Hub sends a reminder notification at most once every 20 hours.
 
+EL Hub also watches Buzz's outbox, where Buzz keeps every send it could not deliver until someone retries or removes
+it; at 256 outstanding items Buzz stops sending anything, your own messages included. On every computer, at start, a
+few seconds after the outbox changes and every 15 minutes, EL Hub removes the sends our plugins make in the background
+(kind 30315 with a `d` tag starting `enrichlayer.`, such as EL Hub's reports and Enrich Layer's shared lookups) once
+they have failed or gone unconfirmed. It never removes a chat message (yours, an EL Hub status message or a Reviews
+message), a send still in flight, or anything another plugin or Buzz sent. It records the latest 50 sends of our
+plugins that Buzz refused, and Diagnostics shows them under "Sends Buzz refused" with the outbox's totals. When Buzz
+holds 128 unsent items or more, the top of the page says so and EL Hub sends one notification a day. On the Bleeding
+edge role only, a new refusal of a team plugin's send also sends a notification, at most once a day per plugin, so it
+is fixed before Stable.
+
 ## Settings
 
 On the EL Hub page, **Release role** chooses which signed policy applies to all team plugins on this Mac: **Stable**
@@ -48,7 +59,7 @@ EL Hub also reads these services when Buzz has them, so an older Buzz can still 
 - `relay`: the community session, to read and publish team status, to list channels and to send the setup report to
   a channel.
 - `navigation`: opens Buzz's settings, other plugins' pages and channels.
-- `notifications`: the reminder and update notifications.
+- `notifications`: the reminder and update notifications, and the outbox watch's warnings.
 - `ui`: Buzz's action menu on each installed plugin's row.
 - `agents`: the `hub_get_team_status` tool, which tells a Buzz agent who on the team is set up.
 
@@ -77,6 +88,11 @@ On this device (localStorage):
   everyone).
 - `enrichlayer.hub.updater-verdict:<plugin id>`: whether the last updater run left the plugin current or behind.
 - `enrichlayer.hub.version-since:<plugin id>`: since when a plugin has been at its current version.
+- `enrichlayer.hub:outboxRefusals`: the latest 50 sends of our plugins that Buzz refused, for each community and
+  identity (the 8 most recent): when, the plugin, the event kind, its `d` tag up to the first `:` (for a message, its
+  channel id; never its text), Buzz's state and error, and the Buzz and EL Hub versions.
+- `enrichlayer.hub:outboxWarned`: when EL Hub last warned that Buzz's outbox is half full.
+- `enrichlayer.hub:refusalNotified`: when EL Hub last notified a refusal, for each plugin (Bleeding edge only).
 - `enrichlayer.team-defaults.v1`: the team's default settings for other plugins (Enrich Layer, el-unfurl and Linear read it).
 
 EL Hub reads the version every team plugin announces (`enrichlayer.plugin-version:<plugin id>`) and, in session
@@ -100,7 +116,8 @@ published; EL Hub still reads those and uses whichever report of a person is new
 have not joined it, EL Hub sends nothing and Team status and Diagnostics say to join it (or to ask an admin to create
 it); while Buzz's channel list failed or is only a cached copy they say "Could not check the channel list yet." and
 nothing is sent. A failed report is removed from Buzz's outbox only when it is EL Hub's own: a status message in the
-status channel that replies to nothing, never a report pasted elsewhere. A report the relay refuses is removed from Buzz's outbox, and that EL Hub version sends no more there. EL Hub
+status channel that replies to nothing, never a report pasted elsewhere. A report the relay refuses is removed from
+Buzz's outbox, and that EL Hub version sends no more there. EL Hub
 does not delete older report messages (Buzz removes only messages it has loaded); mute the channel if it is noisy.
 An admin who hides agents from Team status publishes that list as kind 30315 (`d` tag `enrichlayer.hub/not-people`),
 which Buzz 1.0.16 and later also refuse.

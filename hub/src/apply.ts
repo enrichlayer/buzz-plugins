@@ -1,11 +1,12 @@
-// apply: starts EL Hub's parts in order (page state, silent updates, reminders, the team status reporter), then
-// registers its agent tool and its two pages.
+// apply: starts EL Hub's parts in order (page state, silent updates, reminders, the team status reporter, the outbox
+// watch), then registers its agent tool and its two pages.
 import type { Context, Page } from "@buzz/author";
 import { createBuzzServices } from "./buzz-services";
 import { CHANNELS_PAGE_ID, PAGE_ICON, PAGE_ID } from "./catalog";
 import { createChannelsPage } from "./channels-page";
 import { createHubPage } from "./hub-page";
 import { createPageStore } from "./page-state";
+import { startOutboxWatch } from "./outbox-watch";
 import { startReminders } from "./reminders";
 import { registerHubAgentTools } from "./report";
 import { createRuntime, service } from "./runtime";
@@ -29,7 +30,8 @@ export function apply(ctx: Context) {
   const buzz = createBuzzServices(hub);
   const updates = createUpdateRequests(hub, store, silent);
   const reporter = startStatusReporter(hub, store, silent, buzz);
-  const app = { hub, store, silent, updates, reporter, buzz };
+  const outbox = startOutboxWatch(hub, buzz);
+  const app = { hub, store, silent, updates, reporter, buzz, outbox };
   const { HubPage, Badge } = createHubPage(app);
   const ChannelsPage = createChannelsPage(app);
 

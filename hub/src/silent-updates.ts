@@ -348,6 +348,8 @@ export function silentRetry({ prev, result, ids, revisions, at }: {
 
 export const NEEDS_OK_KEY = "enrichlayer.hub:needsOk";
 export const NEEDS_OK_GAP_MS = 24 * 60 * 60 * 1000;
+/** Whether a notification kept as sent at `at` (epoch ms) went out within NEEDS_OK_GAP_MS: EL Hub's once-a-day rule. */
+export const notifiedWithinADay = (at: unknown, now: number) => { const t = Number(at); return Number.isFinite(t) && t <= now && now - t < NEEDS_OK_GAP_MS; };
 
 /**
  * The OS notifications for one silent run, and the updated "needs your OK" times (id → epoch ms).
@@ -387,7 +389,7 @@ export function updateNotifications({ result, names = {}, outdated = [], lastNee
   }
   const next: Record<string, unknown> = { ...lastNeedsOk };
   // quiet: Buzz's review already left these as they were under this policy (APPROVE_SETTLED_KEY).
-  const owed = (id: string) => { const at = Number(lastNeedsOk[id]); return !quiet.includes(id) && !(Number.isFinite(at) && at <= now && now - at < NEEDS_OK_GAP_MS); };
+  const owed = (id: string) => !quiet.includes(id) && !notifiedWithinADay(lastNeedsOk[id], now);
   due = due.filter(owed);
   if (due.length) {
     notes.push({ kind, ids: due, body: body(due) });

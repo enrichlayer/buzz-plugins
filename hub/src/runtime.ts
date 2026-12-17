@@ -3,6 +3,7 @@
 import type { Context } from "@buzz/author";
 import type { BuzzServices } from "./buzz-services";
 import type { HubInstaller, HubNotification, HubUi } from "./host-types";
+import type { OutboxWatch } from "./outbox-watch";
 import type { PageStore } from "./page-state";
 import type { SilentUpdates } from "./silent-run";
 import type { StatusReporter } from "./status-reporter";
@@ -149,4 +150,5 @@ export interface HubApp {
   readonly updates: UpdateRequests;
   readonly reporter: StatusReporter;
   readonly buzz: BuzzServices;
+  readonly outbox: OutboxWatch;
 }

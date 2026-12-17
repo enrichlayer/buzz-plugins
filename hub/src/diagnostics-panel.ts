@@ -5,10 +5,11 @@ import { runningBuzzVersion } from "./buzz-versions";
 import { RETIRED } from "./catalog";
 import { button } from "./controls";
 import { collectDiagnostics } from "./diagnostics";
+import { outboxWatchLines } from "./outbox-watch";
 import { silentUpdateLines } from "./silent-updates";
 import { updateRequestLines } from "./status";
 
-export function createDiagnosticsPanel({ hub, store, silent, updates, reporter, buzz }: HubApp) {
+export function createDiagnosticsPanel({ hub, store, silent, updates, reporter, buzz, outbox }: HubApp) {
   const { React, h, ctx, validRows, getInstaller } = hub;
   return function Diagnostics({ pageProps }: { pageProps: JsonObject }) {
     const [version, setVersion] = React.useState("checking…");
@@ -27,6 +28,7 @@ export function createDiagnosticsPanel({ hub, store, silent, updates, reporter, 
     store.useStore();
     updates.useUpdates();
     hub.useTrack();
+    outbox.useWatch();
     const last = silent.useLast();
     const lines = collectDiagnostics({
       installer: getInstaller(),
@@ -37,7 +39,7 @@ export function createDiagnosticsPanel({ hub, store, silent, updates, reporter, 
       report: reporter.report,
       mobile: reporter.mobileRead,
       details: store.getState().details,
-    }).concat("Running Buzz version: " + version, `Release role: ${hub.track} (${hub.trackBranch()}, ${hub.trackPolicyTag()})`, updateRequestLines(updates.lastRequest), silentUpdateLines(last));
+    }).concat("Running Buzz version: " + version, `Release role: ${hub.track} (${hub.trackBranch()}, ${hub.trackPolicyTag()})`, updateRequestLines(updates.lastRequest), silentUpdateLines(last), outboxWatchLines(outbox.refusals(), outbox.totals));
     return h("details", null,
       h("summary", null, "Diagnostics"),
       h("p", null, "Technical details for troubleshooting. Review before sharing."),
