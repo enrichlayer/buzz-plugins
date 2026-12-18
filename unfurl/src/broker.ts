@@ -1,0 +1,157 @@
+// Generic authenticated unfurl broker client for el-unfurl.
+//
+// Calls the optional local `enrichlayer-unfurl-broker` helper via `host.spawn` so
+// credentials stay outside Buzz Desktop and any organization can configure its own
+// broker in `~/.config/el-unfurl/brokers.json`. Zero internal hosts or secrets are
+// hardcoded here.
+import { publicUrl } from "./links";
+import { fieldOf, isObject } from "./standard/json";
+
+export interface BrokerCard {
+  title: string;
+  subtitle?: string | undefined;
+  provider?: string | undefined;
+  badge?: string | undefined;
+  url: string;
+}
+
+export interface BrokerHostProcess {
+  stdout: AsyncIterable<string> | { [Symbol.asyncIterator](): AsyncIterator<string> };
+  exited: Promise<{ code: number | null }>;
+}
+
+export interface BrokerSpawningHost {
+  spawn(id: string, options?: { args?: readonly string[] }): Promise<BrokerHostProcess>;
+}
+
+export function spawnsBroker(host: unknown): host is BrokerSpawningHost {
+  return typeof fieldOf(host, "spawn") === "function";
+}
+
+/** Normalize a hostname pattern (`*.example.com` or `crm.example.com`). */
+export function normalizeHostPattern(pattern: unknown): string | null {
+  if (typeof pattern !== "string") return null;
+  const trimmed = pattern.trim().toLowerCase().replace(/\.$/, "");
+  if (!trimmed || trimmed.length > 253) return null;
+  if (trimmed.startsWith("*.")) {
+    const base = trimmed.slice(2);
+    if (!base.includes(".") || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(base)) return null;
+    return `*.${base}`;
+  }
+  if (!trimmed.includes(".") || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(trimmed)) return null;
+  return trimmed;
+}
+
+/** True when `url`'s hostname matches any configured broker host pattern. */
+export function matchesBrokerHost(value: string, patterns: readonly string[]): boolean {
+  if (patterns.length === 0) return false;
+  const url = publicUrl(value);
+  if (!url) return false;
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  for (const pattern of patterns) {
+    const norm = normalizeHostPattern(pattern);
+    if (!norm) continue;
+    if (norm.startsWith("*.")) {
+      const suffix = norm.slice(1);
+      if (host.endsWith(suffix) && host.length > suffix.length) return true;
+    } else if (host === norm) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function cleanText(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max)
+    .trim();
+}
+
+async function runHelperJson(host: unknown, args: readonly string[]): Promise<unknown> {
+  if (!spawnsBroker(host)) return null;
+  try {
+    const child = await host.spawn("unfurl-broker", { args });
+    let out = "";
+    for await (const chunk of child.stdout) {
+      out += chunk;
+      if (out.length > 65_536) break;
+    }
+    const { code } = await child.exited;
+    if (code !== 0 || !out.trim()) return null;
+    return JSON.parse(out);
+  } catch {
+    return null;
+  }
+}
+
+export interface BrokerClient {
+  /** Whether `url` matches one of the user's locally configured broker host patterns. */
+  matches(url: string): boolean;
+  /** Current cached result for `url`, or undefined while unrequested/pending. */
+  read(url: string): BrokerCard | null | undefined;
+  /** Fetch (or reuse in-flight/cached) broker card for `url`. */
+  load(url: string): Promise<BrokerCard | null>;
+  /** Trigger initial discovery of locally configured host patterns (safe no-op if helper absent). */
+  refreshHosts(): Promise<readonly string[]>;
+}
+
+/** In-memory broker client: discovers configured host patterns once and caches fetched cards per session. */
+export function createBrokerClient(getHost: () => unknown): BrokerClient {
+  let hostPatterns: string[] = [];
+  const cache = new Map<string, BrokerCard | null>();
+  const inflight = new Map<string, Promise<BrokerCard | null>>();
+
+  async function refreshHosts(): Promise<readonly string[]> {
+    const parsed = await runHelperJson(getHost(), ["hosts"]);
+    const raw = isObject(parsed) && Array.isArray(parsed.hostPatterns) ? parsed.hostPatterns : [];
+    hostPatterns = raw.map(normalizeHostPattern).filter((p): p is string => p !== null);
+    return hostPatterns;
+  }
+
+  function matches(url: string): boolean {
+    return matchesBrokerHost(url, hostPatterns);
+  }
+
+  function read(url: string): BrokerCard | null | undefined {
+    return cache.get(url);
+  }
+
+  function load(url: string): Promise<BrokerCard | null> {
+    if (cache.has(url)) return Promise.resolve(cache.get(url) ?? null);
+    const existing = inflight.get(url);
+    if (existing) return existing;
+    const pending = (async () => {
+      const parsed = await runHelperJson(getHost(), ["unfurl", url]);
+      const rawCard = isObject(parsed) && isObject(parsed.card) ? parsed.card : null;
+      if (!rawCard) {
+        cache.set(url, null);
+        return null;
+      }
+      const title = cleanText(rawCard.title, 200);
+      const validUrl = publicUrl(rawCard.url) ?? publicUrl(url);
+      if (!title || !validUrl) {
+        cache.set(url, null);
+        return null;
+      }
+      const card: BrokerCard = {
+        title,
+        subtitle: cleanText(rawCard.subtitle, 300) || undefined,
+        provider: cleanText(rawCard.provider, 64) || undefined,
+        badge: cleanText(rawCard.badge, 64) || undefined,
+        url: validUrl.href,
+      };
+      cache.set(url, card);
+      return card;
+    })().finally(() => {
+      inflight.delete(url);
+    });
+    inflight.set(url, pending);
+    return pending;
+  }
+
+  return { matches, read, load, refreshHosts };
+}
