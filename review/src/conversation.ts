@@ -4,7 +4,7 @@ import { createComposerReviews } from "./composer-reviews";
 import { HIDDEN_PREVIEWS_STORAGE, REVIEW_PROTOCOL, REVIEW_THREAD, isHex64 } from "./constants";
 import { channelTag, markedId, readConfirmedReviews, readTopLevelMessage, reviewUpdateFilters, reviewsInThread } from "./discovery";
 import { roles, tag } from "./events";
-import { navigation, panels, type AccessoryProps } from "./host";
+import { navigation, panels, smallCardUi, type AccessoryProps } from "./host";
 import { reviewModel } from "./model";
 import type { TargetOpener } from "@buzz/author";
 import type { ComponentType, KeyboardEvent, MouseEvent } from "react";
@@ -17,6 +17,8 @@ import type { RelayHooks } from "./relay-hooks";
 import { parseReviewOpen } from "./review-open";
 import type { ReviewRuntime } from "./runtime";
 import { fieldOf, isPlainObject, list } from "./standard/json";
+import { LINK_MARKS } from "./standard/link-marks";
+import { shortLink } from "./standard/short-links";
 import { readStoredJson, writeStored } from "./standard/storage";
 import { styles } from "./styles";
 import type { ThreadViews } from "./thread";
@@ -45,6 +47,8 @@ type ConversationParts = Pick<ThreadViews & RelayHooks & GitLabConnectionViews, 
 type DismissableReviewPreviewProps = LinkPreviewProps & {
   opener?: TargetOpener;
   dismiss?: (() => Promise<void>) | undefined;
+  /** The slot Buzz draws the card in (contracts.ts LinkPreviewProps.size, Buzz 1.0.16 and later); absent before. */
+  size?: "small" | "large" | undefined;
 };
 
 const MAX_HIDDEN_PREVIEWS = 500;
@@ -170,13 +174,23 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
     };
   }
   const subscribeActivity = (notify: () => void) => { activityListeners.add(notify); return () => activityListeners.delete(notify); };
+  const SmallCard = smallCardUi(ctx);
+  /** A forge's mark for the small card's tile: 20px in the tile's colour, as SmallCard asks of a service's mark. */
+  const forgeMark = (link: ForgeLink) => h("svg", {
+    viewBox: "0 0 24 24", width: "20", height: "20", fill: "currentColor", "aria-hidden": "true", focusable: "false",
+  }, h("path", { d: LINK_MARKS[link.name === "GitHub" ? "github" : "gitlab"], fillRule: "evenodd" }));
   /**
    * A merge request or pull request card. Without a confirmed reader (gitlab-access.ts, cardAction) it is a plain link
    * card, a real link that opens the site as Buzz's own link previews do (LinkPreview.tsx: open() first, the browser
    * when Buzz declines or a modifier is held). Review changes joins it once a reader is confirmed; nothing here ever
    * asks a person to set something up.
+   *
+   * In Buzz's preview rail (Buzz 1.0.16 and later) every card gets the small slot, a fixed box that clips what does
+   * not fit (LinkPreviews.module.css .slot), so there the card is Buzz's own SmallCard: the forge's mark, the name
+   * the link reads as in the message (the standard's short name) over its kind, Review changes as the card's one
+   * control, and Buzz's X. Before the rail it is Reviews' own card.
    */
-  function ReviewPreview({ url, messageId, open, opener, dismiss }: DismissableReviewPreviewProps) {
+  function ReviewPreview({ url, messageId, open, opener, dismiss, size }: DismissableReviewPreviewProps) {
     useReviewStyles();
     const access = useGitLabAccess();
     useSyncExternalStore(hidden.subscribe, hidden.version, hidden.version);
@@ -185,6 +199,20 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
     const scope = currentRelayScope();
     if (messageId !== undefined && hidden.has(scope, messageId, link.url)) return null;
     const hide = () => { if (messageId !== undefined) hidden.hide(scope, messageId, link.url); };
+    const kind = link.name === "GitHub" ? "GitHub pull request" : "GitLab merge request";
+    const target = isHex64(messageId) ? providerTarget(link, messageId) : null;
+    const review = target && opener?.canOpen(target) && cardAction(access, link.name) === "review" ? () => opener.open(target) : null;
+    if (size === "small" && SmallCard) return h(SmallCard, {
+      url, open: () => open?.() === true, title: shortLink(link.url)?.name ?? reviewRef(link), caption: kind,
+      // The slot is 24rem beside another card, and the control takes its width from the name: the short label keeps
+      // group/project!123 whole there. Its accessible name is still Review changes in <reference>.
+      icon: forgeMark(link), action: review && reviewChanges(link, review, "Review"),
+      // Buzz's X: the link is rewritten as <url> where Buzz can edit the message, else the card is hidden on this device.
+      dismiss: messageId === undefined ? undefined : async () => {
+        if (typeof dismiss === "function") await dismiss().catch(hide);
+        else hide();
+      },
+    });
     const close = messageId !== undefined
       ? (typeof dismiss === "function"
           ? { label: "Remove preview for everyone" as const, run: () => { dismiss().catch(hide); } }
@@ -196,12 +224,11 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
       viewBox: "0 0 24 24", width: "16", height: "16", fill: "none", stroke: "currentColor",
       strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", focusable: "false",
     }, h("path", { d: "M18 6l-12 12" }), h("path", { d: "M6 6l12 12" }));
-    const target = isHex64(messageId) ? providerTarget(link, messageId) : null;
     return h("div", { className: "el-review-preview" },
       h("a", { href: url, target: "_blank", rel: "noopener noreferrer", title: "Open in " + link.name, onClick: openThroughHost(open) },
-        h("span", null, link.name === "GitHub" ? "GitHub pull request" : "GitLab merge request"),
+        h("span", null, kind),
         h("strong", null, reviewRef(link))),
-      target && opener?.canOpen(target) && cardAction(access, link.name) === "review" && reviewChanges(link, () => opener.open(target)),
+      review && reviewChanges(link, review),
       close && h("span", { className: "el-review-preview-close" },
         hasButtonUi(ui)
           ? h(ui.Button, { variant: "ghost", size: "sm", "aria-label": close.label, title: close.label, onClick: close.run }, xIcon)
@@ -220,8 +247,8 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
       if (open?.() === true) event.preventDefault();
     };
   }
-  const reviewChanges = (link: ForgeLink, open: () => void) => h(rt.ReviewButton, { size: "sm", variant: "prominent",
-    "aria-label": "Review changes in " + reviewRef(link), onClick: open }, decisionIcon("M2 2h12v12H2zM5 6h6M8 3v6M5 11h6"), "Review changes");
+  const reviewChanges = (link: ForgeLink, open: () => void, label = "Review changes") => h(rt.ReviewButton, { size: "sm", variant: "prominent",
+    "aria-label": "Review changes in " + reviewRef(link), title: "Review changes", onClick: open }, decisionIcon("M2 2h12v12H2zM5 6h6M8 3v6M5 11h6"), label);
 
   function ReviewMessageActivity({ session, scope, channelId, threadRootId, message, open }: AccessoryProps) {
     const thread = threadRootId || message?.threadRootId || message?.id;

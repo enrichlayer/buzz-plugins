@@ -135,6 +135,18 @@ export function apply(ctx: Context): void {
     },
   });
 
+  // A Linear issue link gets no card. Linear answers a page read with its sign-in page, so Buzz's web page card
+  // (bundled Link previews, order 100) shows only the site ("Linear", linear.app) under a link that already reads as
+  // the issue's key. A renderer at the default order that draws nothing leaves the link without a card, in a message
+  // and in the composer's draft (bundled/link-previews/README.md, For plugin authors). Not affected by quiet channels.
+  linkPreviews(ctx).registerLinkPreview({
+    id: "linear-no-card",
+    title: "Linear issue links",
+    order: 0,
+    matches: url => shortLink(url)?.site === "linear",
+    component: () => null,
+  });
+
   // Linear issue, Intercom conversation and GitLab merge request and issue links read as short names inside Buzz's
   // own link (Buzz 1.0.11 and later; without registerLink they stay as Buzz draws them). Not affected by quiet channels.
   const conversation: unknown = ctx.conversation;

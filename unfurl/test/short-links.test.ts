@@ -241,3 +241,21 @@ test("Buzz 1.0.11, whose link renderers get only { url }, draws the short name",
   await render(h("a", { href: GITLAB_ISSUE }, h(link.component, { url: GITLAB_ISSUE })));
   assert.equal(present(document.querySelector<HTMLElement>("a")).textContent, "vertical-int/infrastructure#7");
 });
+
+test("a Linear issue link gets no card: el-unfurl claims it ahead of Buzz's web page card and draws nothing", async (t) => {
+  const { registered, requests, render } = harness(t);
+  const none = present(registered.linkPreviews.find((entry) => entry.id === "linear-no-card"));
+  // Buzz's bundled Link previews (bundled/link-previews/index.tsx): every web page at 100, in messages and drafts.
+  const buzzWeb: Entry = { key: "buzz.link-previews/web", order: 100, className: "", matches: (url: string) => /^https:\/\//.test(url), component: () => "Linear · linear.app" };
+  const previews: Entry[] = [buzzWeb, ...registered.linkPreviews.map((entry) => ({ ...entry, className: "", key: `enrichlayer.unfurl/${entry.id}` }))];
+  for (const url of [ISSUE, "https://linear.app/el/issue/GRO-1476", "https://linear.app/enrichlayer/issue/DEV-17416/how-ai-apps-use-the-v3-mcp-server"]) {
+    assert.equal(resolveMatch(previews, url)?.key, "enrichlayer.unfurl/linear-no-card", url);
+  }
+  // Every other page keeps Buzz's card: Linear's other pages, and the sites whose links only read as short names.
+  for (const url of ["https://linear.app/el/project/launch-1a2b", "https://linear.app/changelog", INTERCOM, MERGE_REQUEST, GITLAB_ISSUE, "https://example.com/"]) {
+    assert.equal(resolveMatch(previews, url)?.key, "buzz.link-previews/web", url);
+  }
+  await render(h(none.component, { url: ISSUE, messageId: "m1", open: () => false }));
+  assert.equal(present(document.querySelector("main")).innerHTML, "", "nothing drawn, so Buzz gives the link no slot");
+  assert.deepEqual(requests, [], "and nothing is read for it");
+});

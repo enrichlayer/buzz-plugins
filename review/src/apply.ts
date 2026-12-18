@@ -44,7 +44,7 @@ export function apply(ctx: Context) {
   panels(ctx)?.register({ id: "thread-review", title: "Review details", matches: (target) => typeof target === "string" && REVIEW_PANEL_ROUTE.test(target),
     addressable: true, keepOpen: true, component: ThreadPanel });
   conversation(ctx)?.registerLinkPreview?.({
-    id: "code-review", title: "Code review", order: -10, matches: url => !!forgeLink(url), component: ReviewPreview,
+    id: "code-review", title: "Code review", order: -10, matches: url => !!forgeLink(url), rail: true, component: ReviewPreview,
   });
   // The message body is a signed interchange record. Give the conversation a
   // readable rendition; authority and action controls live in the review panel.

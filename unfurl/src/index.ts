@@ -4,7 +4,7 @@
 // and el-unfurl draws at one fixed size in Buzz's preview rail. Posts are remembered in local storage and their
 // images, downscaled, in the Cache API, so a card seen before paints in its first frame. A person can make channels quiet (no cards while that channel is
 // open, the team default from EL Hub applying where they have not chosen), and Linear issue, Intercom conversation
-// and GitLab merge request and issue links read as short names in every message.
+// and GitLab merge request and issue links read as short names in every message. A Linear issue link gets no card.
 
 export {
   POST_STORE_KEY, MAX_STORED_POSTS, MAX_STORE_CHARS, MAX_IMAGE_CACHE_BYTES, REFRESH_AFTER_MS, MAX_POST_AGE_MS,
