@@ -1,0 +1,28 @@
+{
+  "id": "enrichlayer.helpful",
+  "name": "Answer ratings",
+  "apiVersion": 1,
+  "description": "Ask \"Was this answer helpful?\" under an agent's answer: 1 to 5 stars and an optional note, sent to the rating service your community sets up in a local helper. Without the helper, messages look as they always do.",
+  "discovery": {
+    "category": "productivity",
+    "tags": [
+      "agent-feedback",
+      "answer-quality",
+      "ratings"
+    ]
+  },
+  "host": {
+    "commands": [
+      {
+        "id": "answer-ratings",
+        "program": "buzz-answer-ratings",
+        "args": [],
+        "maxInputBytes": 32768,
+        "maxOutputBytes": 4096
+      }
+    ]
+  },
+  "updates": {
+    "defaultEnabled": false
+  }
+}

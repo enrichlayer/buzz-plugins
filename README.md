@@ -60,7 +60,7 @@ select **Find**. Read the [access and prerequisites](#choose-a-folder), review
 Buzz’s prompt, then select **Install plugin**. Return to EL Hub and repeat.
 Each install needs your approval.
 
-Grafana Alerts is optional. EL Hub counts the ten required plugins in **Set me up** and reminders. Individual Buzz users can install any plugin separately. For **Unknown**, check
+Grafana Alerts, Enrich Layer and Answer ratings are optional. EL Hub counts the ten required plugins in **Set me up** and reminders. Individual Buzz users can install any plugin separately. For **Unknown**, check
 **Manage plugins** before reinstalling.
 
 The EL Hub page has these parts, top to bottom:
@@ -543,6 +543,7 @@ Use **Update and reload** for a folder install.
 | **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
 | **Grafana Alerts** | [`alerts`](alerts) | Optional incident queue and acknowledgement cards. | Requires private channel membership. Reads incidents in Buzz and sends a thread reply as you when clicked. |
 | **Enrich Layer** | [`enrich`](enrich) | Optional. Look up a person by profile URL or work email, or a company by website, with your own Enrich Layer API key; keeps a history of lookups and lets your Buzz agent enrich contacts. Maintained in [its own repository](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin). | Network access to `https://api.enrichlayer.com` only. The key and your history stay on this Mac; each lookup is shared with your Buzz community. |
+| **Answer ratings** | [`helpful`](helpful) | Optional. "Was this answer helpful?" under an agent's answer, with 1 to 5 stars and a note. | Runs the local [`buzz-answer-ratings`](helpful/README.md#settings) helper, which sends your rating to the service your community chose. Without it, nothing is shown or sent. |
 | **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | Runs the read-only enrichlayer-standups helper for Vertical Int. |
 | **el-unfurl** | [`unfurl`](unfurl) | How links read in conversations: cards for X posts and YouTube videos, and short names for Linear, Intercom and GitLab links. Web page cards are Buzz's own. | Opening a conversation with a link makes Buzz fetch that page's title and image from the site, without cookies; the site (or X) sees your IP address. Review the [three HTTPS origins and the public page and image reads](unfurl/manifest.json). |
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up: each with its status, title and age, a summary of what is new, moved or updated (hover a row for the issue ID and the change), the five newest and a row to the rest, and **Mark all as seen** in its header. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |

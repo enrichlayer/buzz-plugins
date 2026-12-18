@@ -38,6 +38,7 @@ const grants = {
   },
   unfurl: { networkOrigins: ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com"], publicPages: true, publicImages: true },
   standups: {"commands": [{"id": "standup-roster", "program": "enrichlayer-standups", "args": [], "maxOutputBytes": 65536}]},
+  helpful: { commands: [{ id: "answer-ratings", program: "buzz-answer-ratings", args: [], maxInputBytes: 32768, maxOutputBytes: 4096 }] },
   annotations: undefined,
   coding: undefined,
   linear: {
@@ -93,6 +94,7 @@ const NAMES = {
   coding: "Coding controls",
   alerts: "Grafana Alerts",
   enrich: "Enrich Layer",
+  helpful: "Answer ratings",
   standups: "Standups",
   annotations: "Annotations",
   linear: "Linear",
