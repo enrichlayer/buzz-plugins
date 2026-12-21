@@ -4,8 +4,22 @@ import { PREVIEW_HOST, shareablePage } from "./public-page";
 
 export type Page = { title: string; image?: string };
 
+// A traffic check can carry a signed query. Reconstruct only a same-store public item path.
+function shopeeItem(link: string): URL | null {
+  const url = publicUrl(link);
+  if (!url || !/^shopee\.(co\.th|co\.id|com\.(my|br)|sg|vn|ph|tw)$/.test(url.hostname)) return null;
+  let item = url;
+  if (url.pathname === "/verify/traffic/error") {
+    const next = url.searchParams.getAll("next");
+    const destination = next.length === 1 && publicUrl(next[0]);
+    if (!destination || destination.origin !== url.origin) return null;
+    item = destination;
+  }
+  return /^\/product\/\d{1,20}\/\d{1,20}$/.test(item.pathname) ? new URL(item.pathname, url.origin) : null;
+}
+
 export function teamUrl(link: string): string | undefined {
-  const url = shareablePage(link);
+  const url = shareablePage(shopeeItem(link)?.href ?? link);
   if (!url) return;
   const page = new URL(url.origin);
   page.hostname = PREVIEW_HOST;
@@ -35,7 +49,10 @@ export function createRecovery(host: PageReader) {
     if (!target) return Promise.resolve(null);
     const known = cache.get(target);
     if (known && known.until > Date.now()) return known.pending;
-    const pending = read(host, target);
+    const item = shopeeItem(link);
+    const pending = read(host, target).then(page => page ?? (item
+      ? { title: "Shopee product #" + item.pathname.split("/")[3] }
+      : null));
     cache.set(target, { until: Date.now() + 60_000, pending });
     if (cache.size > 128) {
       const oldest = cache.keys().next();

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { target, metadata, readPage } from "../worker.mjs";
+import { target, metadata, readPage, structured } from "../worker.mjs";
 
 const request = path => new Request("https://preview.example/" + path);
 const base = "https://news.example.com/section/story";
@@ -49,4 +49,23 @@ test("entities in title and image attributes survive exactly one round trip", ()
   const html = metadata(new Map([["title", "A &amp; B &#8212; &#x26; &quot;C&quot;"]]), base);
   assert.ok(html.includes("A &amp; B — &amp; &quot;C&quot;"));
   assert.doesNotMatch(html, /&amp;amp;/);
+});
+
+test("structured articles and products supply missing fields without replacing social cards", () => {
+  const fields = new Map([["title", "Welcome"]]);
+  structured(fields, "broken");
+  structured(fields, JSON.stringify({ "@type": "Product", name: "x".repeat(66000) }));
+  assert.equal(fields.size, 1);
+  structured(fields, JSON.stringify({ "@graph": [
+    { "@type": "Organization", name: "Publisher" },
+    { "@type": ["Article"], headline: "A story", image: [{ url: "/story.jpg" }] },
+  ] }));
+  assert.match(metadata(fields, base), /A story.*news.example.com\/story.jpg/);
+  fields.set("og:title", "Preferred");
+  fields.set("twitter:image", "/preferred.png");
+  assert.match(metadata(fields, base), /Preferred.*preferred.png/);
+  const product = new Map();
+  structured(product, '[{"@type":"Product","name":"Camera","image":"https://localhost/private"}]');
+  assert.match(metadata(product, base), /Camera/);
+  assert.doesNotMatch(metadata(product, base), /og:image/);
 });

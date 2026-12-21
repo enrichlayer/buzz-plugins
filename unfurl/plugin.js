@@ -1991,8 +1991,20 @@ function shareablePage(value, base) {
 	}
 }
 // src/web.ts
+function shopeeItem(link) {
+	const url = publicUrl(link);
+	if (!url || !/^shopee\.(co\.th|co\.id|com\.(my|br)|sg|vn|ph|tw)$/.test(url.hostname)) return null;
+	let item = url;
+	if (url.pathname === "/verify/traffic/error") {
+		const next = url.searchParams.getAll("next");
+		const destination = next.length === 1 && publicUrl(next[0]);
+		if (!destination || destination.origin !== url.origin) return null;
+		item = destination;
+	}
+	return /^\/product\/\d{1,20}\/\d{1,20}$/.test(item.pathname) ? new URL(item.pathname, url.origin) : null;
+}
 function teamUrl(link) {
-	const url = shareablePage(link);
+	const url = shareablePage(shopeeItem(link)?.href ?? link);
 	if (!url) return;
 	const page = new URL(url.origin);
 	page.hostname = PREVIEW_HOST;
@@ -2023,7 +2035,8 @@ function createRecovery(host) {
 		if (!target) return Promise.resolve(null);
 		const known = cache.get(target);
 		if (known && known.until > Date.now()) return known.pending;
-		const pending = read(host, target);
+		const item = shopeeItem(link);
+		const pending = read(host, target).then((page) => page ?? (item ? { title: "Shopee product #" + item.pathname.split("/")[3] } : null));
 		cache.set(target, {
 			until: Date.now() + 6e4,
 			pending
@@ -2415,7 +2428,7 @@ function apply(ctx) {
 	}
 	const videos = createVideos(() => ctx.host);
 	const broker = createBrokerClient(() => ctx.host);
-	broker.refreshHosts().catch(() => {});
+	const brokerReady = broker.refreshHosts().then(() => true, () => false);
 	const SmallCard = smallCardUi(ctx);
 	const { PostCard, VideoCard, BrokerCard, useHeldImage } = createCards({
 		createElement,
@@ -2546,7 +2559,8 @@ function apply(ctx) {
 		}
 	});
 	if (SmallCard && readsPages(ctx.host)) {
-		const recover = createRecovery(ctx.host);
+		const recoverPublic = createRecovery(ctx.host);
+		const recover = async (url) => await brokerReady && !broker.matches(url) ? recoverPublic(url) : null;
 		const readProduct = createProducts(ctx.host, recover);
 		const ProductCard = ({ url, open, dismiss }) => {
 			const [product, setProduct] = useState();

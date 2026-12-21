@@ -217,3 +217,22 @@ for (const kind of ["draft", "found", "unavailable", "disabled"]) {
     assert.equal(drawn.length, 0);
   });
 }
+
+test("traffic checks expose only a same-store product path to recovery", async t => {
+  const reads: string[] = [];
+  const { render, renderers, drawn } = harness(t, {
+    async readPage(url: string) { reads.push(url); return { status: 502 }; },
+  }, bundled("empty"));
+  const renderer = present(renderers["web-recovery"]);
+  const prefix = "https://shopee.co.th/verify/traffic/error?tracking_id=private&next=";
+  const item = "https://shopee.co.th/product/123/456";
+  const url = prefix + encodeURIComponent(item + "?sig=private#more");
+  assert.equal(renderer.matches(url), true);
+  for (const bad of ["https://other.org/product/123/456", "https://shopee.co.th/login", item + "/extra", item + "&next=" + item]) {
+    assert.equal(renderer.matches(prefix + bad), false);
+  }
+  await render(renderer.id, { url, messageId: "sent" });
+  assert.deepEqual(reads, ["https://buzz-product-preview.verticalint-cloudflare.workers.dev/v2/shopee.co.th/product/123/456"]);
+  assert.equal(present(drawn.at(-1)).title, "Shopee product #456");
+  assert.equal(present(drawn.at(-1)).url, url);
+});

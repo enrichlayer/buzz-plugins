@@ -29,12 +29,12 @@ const escape = value => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
   .replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 export function metadata(fields, base) {
-  const title = decode(fields.get("og:title") || fields.get("twitter:title") || fields.get("title") || "")
+  const title = decode(fields.get("og:title") || fields.get("twitter:title") || fields.get("ld:title") || fields.get("title") || "")
     .replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ")
     .trim().replace(/\s+/g, " ").slice(0, 300);
   if (!title || /^(just a moment[.!…]*|access denied|attention required!.*|captcha|verify you are human|sign in|log in|forbidden|too many requests)$/i.test(title)) return null;
   const tags = ['<meta property="og:title" content="' + escape(title) + '">'];
-  for (const key of ["og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src"]) {
+  for (const key of ["og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src", "ld:image", "image_src"]) {
     const raw = fields.get(key);
     const image = raw && shareablePage(decode(raw), base);
     if (!image) continue;
@@ -44,13 +44,44 @@ export function metadata(fields, base) {
   return '<!doctype html><html><head><meta charset="utf-8">' + tags.join("") + '</head></html>';
 }
 
+// Read data only. Never run scripts, follow schema references or use unrelated site logos.
+export function structured(fields, text) {
+  if (fields.has("ld:title") || text.length > 65536) return;
+  let data;
+  try { data = JSON.parse(text); } catch { return; }
+  const entries = Array.isArray(data) ? data : Array.isArray(data?.["@graph"]) ? data["@graph"] : [data];
+  for (const entry of entries) {
+    const types = entry?.["@type"];
+    if (![types].flat().some(type => typeof type === "string" &&
+      /^(Product|Article|NewsArticle|BlogPosting|VideoObject|Recipe|Book|Event|CreativeWork)$/.test(type))) continue;
+    const title = entry.headline || entry.name;
+    if (typeof title !== "string" || !title.trim()) continue;
+    fields.set("ld:title", title.slice(0, 512));
+    const image = entry.image ?? entry.thumbnailUrl;
+    const first = Array.isArray(image) ? image[0] : image;
+    const src = typeof first === "string" ? first : first?.url ?? first?.contentUrl;
+    if (typeof src === "string" && src.trim() && src.length <= 2048) fields.set("ld:image", src);
+    return;
+  }
+}
+
 const keys = new Set(["og:title", "twitter:title", "og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src"]);
 const MAX_BYTES = 1024 * 1024;
 async function extract(page, base) {
   const fields = new Map();
-  let ended = false;
+  let json = "";
   const parser = new HTMLRewriter()
-    .on("head", { element(tag) { tag.onEndTag(() => { ended = true; }); } })
+    .on('script[type="application/ld+json"]', {
+      element(tag) {
+        json = "";
+        tag.onEndTag(() => structured(fields, json));
+      },
+      text(chunk) { if (json.length <= 65536) json += chunk.text.slice(0, 65537); },
+    })
+    .on('head link[rel="image_src"]', { element(tag) {
+      const href = tag.getAttribute("href");
+      if (href && href.length <= 2048) fields.set("image_src", href);
+    } })
     .on("head title", { text(chunk) {
       const text = fields.get("title") ?? "";
       if (text.length < 512) fields.set("title", text + chunk.text.slice(0, 512));
@@ -70,7 +101,7 @@ async function extract(page, base) {
   }));
   const reader = parser.transform(new Response(bounded)).body.getReader();
   try {
-    while (!ended && !(await reader.read()).done) {
+    while (!(await reader.read()).done) {
       if (fields.get("og:title") && fields.get("og:image:secure_url")) break;
     }
   } finally {

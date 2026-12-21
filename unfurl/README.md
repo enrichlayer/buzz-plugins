@@ -20,6 +20,8 @@ The link still opens the selected variant. If no read works, the card uses the p
 For ordinary public HTTPS pages, Buzz's **Link previews** draws the card first. When it reports an empty card
 (including a title alone), el-unfurl tries the team service for a title and thumbnail. If that fails the original
 card stays. Specialized renderers take priority. Drafts and quiet channels keep Buzz's own web preview behavior.
+For Shopee product links inside traffic checks, only the same-store numeric product path goes to the service.
+If the listing is unavailable, the card identifies the product by number. Clicking still opens the shared link.
 Disabling **Link previews** disables this recovery for ordinary pages.
 
 In every message, some long links read as short names after their site's mark, in the link's own colour:

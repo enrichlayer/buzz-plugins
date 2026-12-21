@@ -60,7 +60,7 @@ export function apply(ctx: Context): void {
 
   const videos = createVideos(() => ctx.host);
   const broker = createBrokerClient(() => ctx.host);
-  broker.refreshHosts().catch(() => {});
+  const brokerReady = broker.refreshHosts().then(() => true, () => false);
   const SmallCard = smallCardUi(ctx);
   const { PostCard, VideoCard, BrokerCard, useHeldImage } = createCards({ createElement, useEffect, useRef, useState }, runtime, videos, buttonUi(ctx), SmallCard, broker);
   const h = createElement;
@@ -159,7 +159,10 @@ export function apply(ctx: Context): void {
 
   // Older hosts keep their own web card. A variant never changes the link Buzz opens or dismisses.
   if (SmallCard && readsPages(ctx.host)) {
-    const recover = createRecovery(ctx.host);
+    const recoverPublic = createRecovery(ctx.host);
+    // Discovery may finish after Buzz has already mounted the native web card.
+    const recover = async (url: string) =>
+      (await brokerReady) && !broker.matches(url) ? recoverPublic(url) : null;
     const readProduct = createProducts(ctx.host, recover);
     const ProductCard = ({ url, open, dismiss }: { url: string; open: () => boolean; dismiss: (() => Promise<void>) | undefined }) => {
       const [product, setProduct] = useState<Product>();
