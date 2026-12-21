@@ -1,0 +1,13 @@
+--- a/service.mjs
++++ b/service.mjs
+@@ -1 +1,2 @@
++import { ownerFollowup } from "./owner-followup.mjs";
+ import { nextDraft } from "./draft.mjs";
+@@ -130 +131 @@
+-		const report = await runProactivePass({
++		const report = await ownerFollowup({
+@@ -188,2 +189,2 @@
+-		});
+-		// A Linear reference confirms tracking. Only a Factory receipt can confirm execution.
++		}, process.env.BUZZ_WORK_OWNER, runProactivePass);
++		// A Linear reference confirms tracking. Only a Factory receipt can confirm execution.
