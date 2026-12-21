@@ -32,36 +32,92 @@ export function createIssueDetail(rt: LinearRuntime, { RefreshNote, Status, Stat
   // Render common Linear Markdown as React nodes: never inject HTML or load remote images.
   function RichText({ text }: { text: string }) {
     function inline(value: string) {
-      return value.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^\s)]+\))/g).map((part, key) => {
+      return value.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w)|~~[^~\n]+~~|\[[^\]]+\]\([^\s)]+\))/g).map((part, key) => {
         if (part.startsWith("`") && part.endsWith("`")) return h("code", { key }, part.slice(1, -1));
         if (part.startsWith("**") && part.endsWith("**")) return h("strong", { key }, part.slice(2, -2));
+        if (/^(?:\*[^*\n]+\*|_[^_\n]+_)$/.test(part)) return h("em", { key }, part.slice(1, -1));
+        if (/^~~[^~\n]+~~$/.test(part)) return h("del", { key }, part.slice(2, -2));
         const link = /^\[([^\]]+)\]\(([^\s)]+)\)$/.exec(part);
         if (link && /^https?:\/\//i.test(link[2])) return h("a", { key, href: link[2], target: "_blank", rel: "noopener noreferrer" }, link[1]);
         return part;
       });
     }
     const lines = String(text).replace(/\r\n?/g, "\n").split("\n");
+    function tableCells(line: string) {
+      const cells = [""];
+      for (const token of line.trim().match(/\\.|`[^`]*`|[^\\`|]+|./g) ?? []) {
+        if (token === "|") cells.push("");
+        else cells[cells.length - 1] += token.replaceAll("\\|", "|");
+      }
+      if (cells.length < 2) return null;
+      if (!cells[0]) cells.shift();
+      if (!cells.at(-1)) cells.pop();
+      return cells.map(cell => cell.trim());
+    }
+    function tableAt(i: number) {
+      if (!lines[i].includes("|") || !lines[i + 1]?.includes("|")) return null;
+      const divider = tableCells(lines[i + 1]);
+      if (!divider?.length || !divider.every(cell => /^:?-+:?$/.test(cell))) return null;
+      const header = tableCells(lines[i]);
+      if (header?.length !== divider.length) return null;
+      return { header, align: divider.map<"left" | "center" | "right" | undefined>(cell => cell.endsWith(":")
+        ? cell.startsWith(":") ? "center" : "right"
+        : cell.startsWith(":") ? "left" : undefined) };
+    }
+    const startsBlock = /^(?:#{1,6}\s|```|[-*+] |\d+\. |>|-{3,}\s*$|\*{3,}\s*$|_{3,}\s*$)/;
     const blocks: ReactElement[] = [];
     for (let i = 0; i < lines.length;) {
       const line = lines[i];
       if (!line.trim()) { i++; continue; }
       if (/^```/.test(line)) {
-        const code: string[] = []; i++;
+        const code = []; i++;
         while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
         if (i < lines.length) i++;
         blocks.push(h("pre", { key: blocks.length }, h("code", null, code.join("\n")))); continue;
       }
       const heading = /^(#{1,6})\s+(.+)$/.exec(line);
       if (heading) { blocks.push(h(`h${Math.min(heading[1].length + 1, 6)}`, { key: blocks.length }, inline(heading[2]))); i++; continue; }
+      if (/^(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+        blocks.push(h("hr", { key: blocks.length })); i++; continue;
+      }
+      if (line.startsWith(">")) {
+        const quote = [];
+        while (lines[i]?.startsWith(">")) quote.push(lines[i++].replace(/^> ?/, ""));
+        blocks.push(h("blockquote", { key: blocks.length }, inline(quote.join("\n")))); continue;
+      }
+      const table = tableAt(i);
+      if (table) {
+        const row = (cells: string[], tag: "th" | "td", key: number) => h("tr", { key }, cells.map((cell, column) =>
+          h(tag, { key: column, scope: tag === "th" ? "col" : undefined,
+            style: { textAlign: table.align[column] } }, inline(cell))));
+        const rows = [];
+        i += 2;
+        while (i < lines.length && !startsBlock.test(lines[i])) {
+          const cells = tableCells(lines[i]);
+          if (!cells || cells.length > table.header.length) break;
+          while (cells.length < table.header.length) cells.push("");
+          rows.push(row(cells, "td", rows.length)); i++;
+        }
+        blocks.push(h("div", { key: blocks.length, className: "el-table-scroll", tabIndex: 0 },
+          h("table", null, h("thead", null, row(table.header, "th", 0)), h("tbody", null, rows))));
+        continue;
+      }
       const item = /^(?:[-*+] |\d+\. )/.exec(line);
       if (item) {
         const ordered = /^\d/.test(line), items: ReactElement[] = [];
         const pattern = ordered ? /^\d+\. (.*)$/ : /^[-*+] (.*)$/;
-        while (i < lines.length && pattern.test(lines[i])) items.push(h("li", { key: items.length }, inline(lines[i++].replace(pattern, "$1"))));
+        while (i < lines.length && pattern.test(lines[i])) {
+          const content = lines[i++].replace(pattern, "$1");
+          const task = /^\[([ xX])\]\s+/.exec(content);
+          items.push(task ? h("li", { key: items.length, className: "el-task" },
+            h("span", { role: "img", "aria-label": task[1] === " " ? "Incomplete" : "Completed" }, task[1] === " " ? "☐" : "☑"),
+            " ", inline(content.slice(task[0].length)))
+            : h("li", { key: items.length }, inline(content)));
+        }
         blocks.push(h(ordered ? "ol" : "ul", { key: blocks.length }, items)); continue;
       }
       const paragraph = [line]; i++;
-      while (i < lines.length && lines[i].trim() && !/^(#{1,6} |```|[-*+] |\d+\. )/.test(lines[i])) paragraph.push(lines[i++]);
+      while (i < lines.length && lines[i].trim() && !startsBlock.test(lines[i]) && !tableAt(i)) paragraph.push(lines[i++]);
       blocks.push(h("p", { key: blocks.length }, inline(paragraph.join("\n"))));
     }
     return h("div", { className: "el-rich-text" }, blocks);

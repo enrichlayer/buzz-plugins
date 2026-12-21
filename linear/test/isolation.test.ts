@@ -20,7 +20,7 @@ type LinkRenderer = Drawn & Readonly<{ id: string; title: string; order?: number
 type Registered = { links: LinkRenderer[]; accessories: Drawn[]; panels: Drawn[] };
 
 /** Activates Linear alone on a fake Buzz; `conversation` and `navigation` replace those services when given. */
-function harness(t: TestContext, { conversation, navigation, relay }: { conversation?: object; navigation?: object; relay?: object } = {}) {
+function harness(t: TestContext, { conversation, navigation, relay, description = "", body = "" }: { description?: string; body?: string; conversation?: object; navigation?: object; relay?: object } = {}) {
   const { window } = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   localStorage.setItem("enrichlayer.linear.api-key.v1", "lin_api_test");
@@ -38,7 +38,7 @@ function harness(t: TestContext, { conversation, navigation, relay }: { conversa
         : /query Issue\(/.test(query)
           ? { issue: { id: "id-1", identifier: "GRO-1", title: "One", url: "https://linear.app/el/issue/GRO-1/one", priorityLabel: "No priority", updatedAt: "2026-12-01T00:00:00.000Z",
             sortOrder: 1, state: { id: "s", name: "Todo", type: "unstarted", position: 0 }, team: { id: "t", key: "GRO", name: "Growth" }, project: null, assignee: null,
-            labels: { nodes: [] }, description: "", comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } }, relations: { nodes: [] }, inverseRelations: { nodes: [] },
+            labels: { nodes: [] }, description, comments: { nodes: body ? [{ id: "c1", createdAt: "2026-12-01T00:00:00.000Z", body }] : [], pageInfo: { hasNextPage: false, endCursor: null } }, relations: { nodes: [] }, inverseRelations: { nodes: [] },
             createdAt: "2026-12-01T00:00:00.000Z", teamStates: { states: { nodes: [] } }, history: { nodes: [] } } }
           : {};
       return { status: 200, body: JSON.stringify({ data }) };
@@ -147,4 +147,38 @@ test("a Buzz work link into Reviews that cannot open says so in a sentence, neve
   const alert = present([...document.querySelectorAll(".el-buzz-work [role=alert]")].at(-1));
   assert.equal(alert.textContent, "Buzz could not open this review.");
   assert.doesNotMatch(String(document.body.textContent), /unavailable/);
+});
+
+test("Linear renders wide Markdown tables in descriptions and comments without interpreting HTML", async (t) => {
+  const description = [
+    "Sources",
+    "| Source | What it holds | Size | Newest data | Usable for v3? |",
+    "|---|---|---:|:---:|---|",
+    "| `public.linkedin_job` | Open \\| closed | 42 | **Today** | [Yes](https://linear.app) |",
+    "| `a|b` | <img src=x> | 0 | | [bad](javascript:alert) |",
+    "## Next",
+    "A | B", "---|---|---", "", "```", "A | B", "---|---", "```",
+  ].join("\r\n");
+  const body = "A | B\n---|---\n*one* | ~~two~~\n\n> **Note**\n\n---\n- [x] Done\n- [ ] Pending";
+  const p = harness(t, { description, body });
+  await p.render(h(present(p.registered.panels[0]).component, { target: "https://linear.app/el/issue/GRO-1/one" }));
+  const detail = present(document.querySelector(".el-description"));
+  assert.equal(detail.querySelectorAll("table").length, 1);
+  const table = present(detail.querySelector("table"));
+  assert.equal(table.querySelectorAll("th[scope=col]").length, 5);
+  assert.equal(table.rows.length, 3);
+  assert.equal(table.rows[1].cells[1].textContent, "Open | closed");
+  assert.equal(table.rows[1].cells[2].style.textAlign, "right");
+  assert.equal(table.querySelector("strong")?.textContent, "Today");
+  assert.equal(table.querySelectorAll("a").length, 1);
+  assert.equal(table.rows[2].cells[0].querySelector("code")?.textContent, "a|b");
+  assert.equal(table.querySelector("img"), null);
+  assert.equal(detail.querySelector("h3")?.textContent, "Next");
+  assert.equal(detail.querySelector("pre")?.textContent, "A | B\n---|---");
+  const comments = present(document.querySelector(".el-comments"));
+  assert.equal(comments.querySelector("td em")?.textContent, "one");
+  assert.equal(comments.querySelector("td del")?.textContent, "two");
+  assert.equal(comments.querySelector("blockquote strong")?.textContent, "Note");
+  assert.ok(comments.querySelector("hr"));
+  assert.deepEqual([...comments.querySelectorAll('li [role="img"]')].map(marker => marker.getAttribute("aria-label")), ["Completed", "Incomplete"]);
 });

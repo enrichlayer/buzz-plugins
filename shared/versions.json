@@ -30,9 +30,9 @@
       "hash": "7aa59ce674bab69d"
     },
     "enrichlayer.linear": {
-      "version": "1.16.0",
+      "version": "1.17.0",
       "legacy": 11,
-      "hash": "8463765a23e46a08"
+      "hash": "fb056dc7f06802e1"
     },
     "enrichlayer.provision": {
       "version": "1.1.0",
