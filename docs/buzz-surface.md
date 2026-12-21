@@ -102,6 +102,7 @@ Reads go through `session.read` (`src/features/relay/session.ts:4185`), `session
 | deck | 9, 40002, 40008 | `#h`, ids | `deck/src/work-threads.ts:170,189` | `src/features/relay/channel-activity.ts:5` |
 | enrich | 0 | authors | `enrich/src/team-sync.ts:38`, `message-links.ts:61` | profile, `validation.rs:70` |
 | enrich | 30315 | `#d` `enrichlayer.enrich/lookups`, `lookup:<key>` | `enrich/src/team-sync.ts:62,81` | `validation.rs:151` (reads return only what was ever accepted) |
+| hub | 30023 | authors, `#d`, `consistency: "strong"` | `hub/src/agent-standard.ts` (agent `client.query`, scoped by `client.communityOrigin`) | NIP-23 and `src/buzz-mcp/client.ts` |
 | linear | 1618 | `#r` | `linear/src/issue-work.ts:90` | `src/features/repos/destinations.ts` |
 | linear | 9, 40002 | `#h`, `search` | `linear/src/issue-work.ts:92,105` | `channel-kinds.ts:3`; `search` `events.ts` |
 | review | 1618, 1619, 1630-1633 | ids, `#p`, `#e`, `#E` | `review/src/discovery.ts:28-396` (`constants.ts:17`) | `src/features/repos/destinations.ts` |
@@ -114,7 +115,7 @@ Reads go through `session.read` (`src/features/relay/session.ts:4185`), `session
 
 `inject` (each `src/index.ts`): alerts `react conversation relay pages navigation`; annotations `react relay
 conversation`; coding `react relay conversation agents panels navigation`; deck `react pages panels host navigation
-relay conversation`; enrich `react pages panels host relay agents conversation navigation`; hub `react pages host`
+relay conversation`; enrich `react pages panels host relay agents conversation navigation`; hub `react pages host agents`
 (`hub/src/apply.ts:20`, the rest through `reflect.get`, `hub/src/runtime.ts:35`); linear `react pages panels host relay
 agents navigation conversation settingsCards`; provision `react pages navigation`; review `react pages relay host panels
 navigation conversation`; standups `react conversation pages relay navigation host panels settingsCards`; unfurl
@@ -151,8 +152,8 @@ navigation conversation`; standups `react conversation pages relay navigation ho
 | host | `spawn` | deck hub (`apply-updates`) linear review unfurl (`unfurl-broker`) | `host/service.ts:330` |
 | host | `resolveDirectory` | review | `host/service.ts:397` |
 | host | `writeClipboardText` | enrich | `host/service.ts:462` |
-| agents | `addTool` | coding enrich linear | `src/features/agents/service.ts:2544`, provided :1040 |
-| agents | `addInstructions` | coding enrich linear | `agents/service.ts:2631` |
+| agents | `addTool` | coding enrich hub linear | `src/features/agents/service.ts:2544`, provided :1040 |
+| agents | `addInstructions` | coding enrich hub linear | `agents/service.ts:2631` |
 | agents | `snapshot`, `subscribe` | linear | `agents/service.ts:3139`, `:2085` |
 | agents | `types` | provision (`reflect.get("agents")`, not injected) | `agents/service.ts:1116` |
 | settingsCards | `register` | linear standups unfurl | `src/features/settings/service.ts:39`, provided :55 |

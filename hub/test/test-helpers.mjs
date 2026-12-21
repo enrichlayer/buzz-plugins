@@ -104,6 +104,6 @@ export function mount({ statuses = {}, services: extra = {}, session: sessionExt
   };
   const cleanups = [];
   if (!globalThis.localStorage) globalThis.localStorage = mapStorage();
-  apply({ react, reflect: { get: (n) => services[n] }, pages: { register: (p) => pages.push(p) }, effect: (fn) => { cleanups.push(fn()); } });
+  apply({ react, agents: services.agents, reflect: { get: (n) => services[n] }, pages: { register: (p) => pages.push(p) }, effect: (fn) => { cleanups.push(fn()); } });
   return { pages, services, session, stop: () => cleanups.splice(0).forEach((c) => c?.()) };
 }
