@@ -47,6 +47,7 @@ export type CardSizes = Readonly<{ small?: true; large?: Readonly<{ aspect: numb
 type LinkPreviews = Readonly<{
   registerLinkPreview(renderer: Omit<LinkPreviewRenderer, "component"> & Readonly<{
     component: ComponentType<PreviewProps>;
+    drafts?: true;
     /** Buzz 1.0.16 and later (contracts.ts LinkPreviewRenderer.rail, .sizes): a fixed slot in the message's preview rail. Ignored before. */
     rail?: true;
     sizes?: (url: string) => CardSizes | undefined;
@@ -176,4 +177,22 @@ function hasButton(value: unknown): value is ButtonUi {
 export function buttonUi(ctx: Context): ButtonUi | null {
   const service = uiService(ctx);
   return hasButton(service) ? service : null;
+}
+
+/** The active bundled web renderer from Buzz's conversation.linkPreviews contribution
+ * reader (Buzz 1.0.21). Its own matcher knows which links the user enabled cards for. */
+export type WebRenderer = {
+  matches(url: string): boolean;
+  component: ComponentType<PreviewProps>;
+};
+
+export function webRenderer(ctx: Context): WebRenderer | null {
+  const reader = fieldOf(ctx.conversation, "linkPreviews");
+  const snapshot = fieldOf(reader, "snapshot");
+  if (typeof snapshot !== "function") return null;
+  const entries: unknown = snapshot.call(reader);
+  if (!Array.isArray(entries)) return null;
+  const entry: unknown = entries.find(item => fieldOf(item, "key") === "buzz.web-previews/web");
+  return typeof fieldOf(entry, "matches") === "function" && typeof fieldOf(entry, "component") === "function"
+    ? entry as WebRenderer : null;
 }

@@ -2,7 +2,7 @@
   "id": "enrichlayer.unfurl",
   "name": "el-unfurl",
   "apiVersion": 1,
-  "description": "Preview X, YouTube and product links. Shorten Linear, Intercom and GitLab links. Sites see your IP and requested IDs. If Kodak rate limits a read, our team service sees your IP, product handle and variant ID.",
+  "description": "Preview X, YouTube and web links. Shorten Linear, Intercom and GitLab links. Sites see your IP and requested URLs. If a public web preview is empty, the team service sees your IP and URL including the query, without the fragment.",
   "host": {
     "networkOrigins": ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com"],
     "publicPages": true,

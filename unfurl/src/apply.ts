@@ -3,10 +3,11 @@ import { IMAGE_CACHE_NAME } from "./constants";
 import { createCards, type CardClose } from "./cards";
 import { createHiddenCards } from "./hidden";
 import {
-  buttonUi, smallCardUi, readsPages, hasLinkRenderers, linkPreviews, navigationService, relayService, settingsCardsService, switchUi,
+  buttonUi, smallCardUi, readsPages, webRenderer, type PreviewProps, type WebRenderer, hasLinkRenderers, linkPreviews, navigationService, relayService, settingsCardsService, switchUi,
 } from "./host";
 import { openImageCache } from "./image-cache";
 import { productVariant, createProducts, type Product } from "./product";
+import { createRecovery, teamUrl, type Page } from "./web";
 import { createRuntime } from "./runtime";
 import { createPostStore } from "./store";
 import { localStorageOrUndefined } from "./standard/storage";
@@ -139,7 +140,8 @@ export function apply(ctx: Context): void {
 
   // Older hosts keep their own web card. A variant never changes the link Buzz opens or dismisses.
   if (SmallCard && readsPages(ctx.host)) {
-    const readProduct = createProducts(ctx.host);
+    const recover = createRecovery(ctx.host);
+    const readProduct = createProducts(ctx.host, recover);
     const ProductCard = ({ url, open, dismiss }: { url: string; open: () => boolean; dismiss: (() => Promise<void>) | undefined }) => {
       const [product, setProduct] = useState<Product>();
       const image = useHeldImage(product?.image);
@@ -165,6 +167,42 @@ export function apply(ctx: Context): void {
         const quietHere = useQuiet();
         const { isHidden } = useClose(url, messageId, dismiss);
         return quietHere || isHidden ? null : h(ProductCard, { key: url, url, open: () => open?.() === true, dismiss });
+      },
+    });
+
+    // Let Buzz render first. Its "empty" report covers failed reads and title-only cards.
+    // Preserve the native component, including draft removal, unless recovery succeeds.
+    const WebCard = ({ native, ...props }: PreviewProps & { native: WebRenderer }) => {
+      const [state, setState] = useState<"loading" | "found" | "empty">("loading");
+      const [page, setPage] = useState<Page | null>();
+      const image = useHeldImage(page?.image);
+      const { url, report } = props;
+      useEffect(() => {
+        if (state !== "empty") return;
+        let active = true;
+        void recover(url).then(result => { if (active) setPage(result); });
+        return () => { active = false; };
+      }, [state, url]);
+      const status = state !== "empty" ? state : page === undefined ? "loading" : page ? "found" : "empty";
+      useEffect(() => { report?.(status); }, [report, status]);
+      if (!page || state !== "empty") return h(native.component, { ...props, report: setState });
+      return h(SmallCard, {
+        url, open: () => props.open?.() === true, dismiss: props.dismiss, image,
+        title: page.title, caption: new URL(url).hostname.replace(/^www\./, ""),
+      });
+    };
+    linkPreviews(ctx).registerLinkPreview({
+      id: "web-recovery",
+      title: "Recover empty web previews",
+      order: 99,
+      drafts: true,
+      matches: url => !!teamUrl(url) && !!webRenderer(ctx)?.matches(url),
+      component(props) {
+        const quietHere = useQuiet();
+        const native = webRenderer(ctx);
+        if (!native) return null;
+        if (!props.messageId || quietHere) return h(native.component, props);
+        return h(WebCard, { ...props, native, key: props.url });
       },
     });
   }

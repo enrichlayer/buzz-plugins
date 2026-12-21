@@ -14,10 +14,13 @@ music.youtube.com page, and the thumbnail from i.ytimg.com. The video plays on Y
 On Buzz 1.0.16 and later, a store link like `/products/camera?variant=123` gets a small product card.
 If the variant page times out, is missing or has no title, el-unfurl tries the product page without the variant.
 The channel and thread share a pending read. If the store rate limits a request, previews pause reads from that store for one minute.
-For rate-limited Kodak links, the team preview service supplies the title and thumbnail address.
+If direct reads fail, the team service tries the public variant URL.
 The link still opens the selected variant. If no read works, the card uses the product name from the address.
 
-Every other public link's card is Buzz's own: its bundled **Link previews** plugin draws web pages, at a fixed size.
+For ordinary public HTTPS pages, Buzz's **Link previews** draws the card first. When it reports an empty card
+(including a title alone), el-unfurl tries the team service for a title and thumbnail. If that fails the original
+card stays. Specialized renderers take priority. Drafts and quiet channels keep Buzz's own web preview behavior.
+Disabling **Link previews** disables this recovery for ordinary pages.
 
 In every message, some long links read as short names after their site's mark, in the link's own colour:
 
@@ -75,8 +78,8 @@ nothing changes for anyone until they switch a channel. A change applies at once
 - `https://publish.x.com`: a post's author and text, by its post ID.
 - `https://cdn.syndication.twimg.com`: the metadata of a post's photos and videos.
 - `https://pbs.twimg.com`: the small photos and video thumbnails a post card shows.
-- `publicPages`: to read video and product titles. Buzz fetches the page without cookies.
-- `publicImages`: to read a post's photos and video and product thumbnails.
+- `publicPages`: to read video, product and public web titles. Buzz fetches the page without cookies.
+- `publicImages`: to read a post's photos and video, product and web thumbnails.
 
 The plugin uses these Buzz services (`inject` in `src/index.ts`):
 
@@ -93,9 +96,12 @@ It also uses Buzz's own switch from its optional `ui` service, where Buzz has it
 
 When Buzz displays a post link, this device asks X for the post by its ID; X sees your IP address and the requested
 IDs. For a product link, the store and image provider see your IP address and the requested addresses.
-When www.kodak.retopro.co rate limits a product read, the [team service](../helpers/product-preview/README.md)
-receives your IP address, the product handle and variant number. It caches public preview metadata for up to one hour.
-It receives no message text, channel, account identifier or fragment. Other stores use direct reads only.
+For an empty web preview or failed product read, the [team service](../helpers/product-preview/README.md)
+receives your IP and the public HTTPS URL, including its path and query. The plugin drops fragments and skips
+local names, credentials, known account routes and common signed links. These checks cannot recognize every
+private link. Write a sensitive link as `<https://…>` to suppress previews. The plugin sends no surrounding
+message text, channel or account information. It reuses recent results in memory for one minute.
+Buzz reads thumbnails directly from image providers.
 For a YouTube link, Buzz fetches the video's title and thumbnail from YouTube, without cookies; YouTube sees your
 IP address and the video's ID. Preview content is not part of Buzz's messages or search, and nothing
 is sent anywhere else.

@@ -2,6 +2,7 @@ name = "buzz-product-preview"
 main = "worker.mjs"
 account_id = "fc42fab64b7a71c11ced03fee83fe27d"
 compatibility_date = "2026-04-01"
+compatibility_flags = ["global_fetch_strictly_public"]
 workers_dev = true
 preview_urls = false
 

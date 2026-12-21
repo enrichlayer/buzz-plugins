@@ -11,7 +11,7 @@ import { host, present, type CardProps, type Renderer } from "./fakes.ts";
 const h = React.createElement;
 type Drawn = { url: string; title: unknown; caption?: unknown; image?: string; loading?: boolean; dismiss?: unknown };
 
-function harness(t: TestContext, overrides: object = {}) {
+function harness(t: TestContext, overrides: object = {}, web?: Renderer) {
   const { window } = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   localStorage.setItem(POST_STORE_KEY, JSON.stringify({ v: 1, posts: [["20", { author: "Jack", handle: "@jack", text: "Hello world", media: [], checkedAt: Date.now() }]] }));
@@ -21,7 +21,7 @@ function harness(t: TestContext, overrides: object = {}) {
   apply(host({
     react: React,
     host: { async request() { return { status: 404, body: "" }; }, readPage: () => new Promise(() => {}), async requestBytes() { return { status: 404, headers: {}, body: new Uint8Array() }; }, ...overrides },
-    conversation: { ui: { SmallCard }, registerLinkPreview(value: Renderer) { renderers[value.id] = value; } },
+    conversation: { ui: { SmallCard }, linkPreviews: { snapshot: () => web ? [web] : [] }, registerLinkPreview(value: Renderer) { renderers[value.id] = value; } },
   }));
   const root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
@@ -103,7 +103,7 @@ test("a variant with a title needs one read, missing metadata still leaves a rea
   assert.equal(reads, 1);
   await render("product-variant", { url: variant + "1", size: "small" });
   assert.equal(present(drawn.at(-1)).title, "kodak charmera keychain digital camera blind box");
-  assert.equal(reads, 3);
+  assert.equal(reads, 4);
 });
 
 test("a rate-limited product leaves the store alone for a minute across channel and thread views", async t => {
@@ -111,7 +111,7 @@ test("a rate-limited product leaves the store alone for a minute across channel 
   t.mock.timers.enable({ apis: ["Date"], now: 1000 });
   let reads = 0;
   const { render } = harness(t, {
-    async readPage() { reads++; return { status: 429 }; },
+    async readPage(url: string) { if (url.startsWith("https://store.example.com/")) reads++; return { status: 429 }; },
   });
   await render("product-variant", { url: variant, size: "small" });
   await render("product-variant", { url: variant + "1", size: "small" });
@@ -133,7 +133,7 @@ test("simultaneous product cards share one page read", async t => {
 
 test("Kodak 429 uses only the public handle and variant and keeps the original link in both views", async t => {
   const reads: string[] = [];
-  const service = "https://buzz-product-preview.verticalint-cloudflare.workers.dev/v1/kodak/kodak-charmera-br-keychain-digital-camera-blind-box/51040726515876";
+  const service = "https://buzz-product-preview.verticalint-cloudflare.workers.dev/v2/" + variant.slice(8);
   const image = "https://www.kodak.retopro.co/cdn/shop/files/photo.jpg";
   const { render, drawn } = harness(t, {
     async readPage(url: string) {
@@ -147,21 +147,73 @@ test("Kodak 429 uses only the public handle and variant and keeps the original l
     assert.equal(present(drawn.at(-1)).title, "KODAK CHARMERA");
     assert.equal(present(drawn.at(-1)).url, variant + hash);
   }
-  assert.deepEqual(reads, [variant, service, service]);
+  assert.deepEqual(reads, [variant, service]);
 });
 
-test("a failed team read or foreign image keeps the local product label", async t => {
+test("failed team reads keep the local product label without repeated calls", async t => {
   let reads = 0;
   const { render, drawn } = harness(t, {
     async readPage() {
       if (++reads === 1) return { status: 429 };
-      if (reads === 2) throw new Error("unavailable");
-      return { status: 200, preview: { title: "Other", image: "https://example.com/cdn/shop/image.jpg" } };
+      throw new Error("unavailable");
     },
   });
   for (const hash of ["#one", "#two"]) {
     await render("product-variant", { url: variant + hash, size: "small" });
     assert.equal(present(drawn.at(-1)).title, "kodak charmera keychain digital camera blind box");
   }
-  assert.equal(reads, 3);
+  assert.equal(reads, 2);
 });
+
+function bundled(outcome: "empty" | "found"): Renderer {
+  return {
+    key: "buzz.web-previews/web", id: "web", title: "Web page preview",
+    matches: url => !url.includes("github.com") && !url.endsWith(".pdf"),
+    component({ report }: CardProps & { report?: (state: string) => void }) {
+      React.useLayoutEffect(() => { report?.(outcome); }, [report]);
+      return h("span", null, "Buzz original");
+    },
+  };
+}
+
+const story = "https://news.example.org/posts/a-story?page=2#comments";
+test("an empty Buzz card for a non-product gets a native card with its original destination", async t => {
+  const reads: string[] = [];
+  const { render, drawn, renderers } = harness(t, {
+    async readPage(url: string) {
+      reads.push(url);
+      return { status: 200, preview: { title: "News story", image: "https://images.example.com/photo.jpg" } };
+    },
+    async requestBytes({ url }: { url: string }) { reads.push(url); return { status: 404 }; },
+  }, bundled("empty"));
+  const renderer = present(renderers["web-recovery"]);
+  assert.equal(renderer.matches(story), true);
+  for (const link of ["https://news.local/post", "https://github.com/org/repo", "https://site.com/a.pdf", "https://site.com/?token=private"]) {
+    assert.equal(renderer.matches(link), false);
+  }
+  const dismiss = async () => {};
+  await render(renderer.id, { url: story, messageId: "message", dismiss });
+  assert.deepEqual(reads, ["https://buzz-product-preview.verticalint-cloudflare.workers.dev/v2/news.example.org/posts/a-story?page=2", "https://images.example.com/photo.jpg"]);
+  const card = present(drawn.at(-1));
+  assert.equal(card.title, "News story");
+  assert.equal(card.url, story);
+  assert.equal(card.caption, "news.example.org");
+  assert.equal(card.dismiss, dismiss);
+});
+
+for (const kind of ["draft", "found", "unavailable", "disabled"]) {
+  test("preserves Buzz web preview behavior when " + kind, async t => {
+    let reads = 0;
+    const { render, renderers, drawn } = harness(t, {
+      async readPage() { reads++; return { status: 503 }; },
+    }, kind === "disabled" ? undefined : bundled(kind === "found" ? "found" : "empty"));
+    const renderer = present(renderers["web-recovery"]);
+    assert.equal(renderer.matches(story), kind !== "disabled");
+    if (kind !== "disabled") {
+      await render(renderer.id, { url: story, messageId: kind === "draft" ? undefined : "message" });
+      assert.equal(document.querySelector("main")?.textContent, "Buzz original");
+    }
+    assert.equal(reads, kind === "unavailable" ? 1 : 0);
+    assert.equal(drawn.length, 0);
+  });
+}

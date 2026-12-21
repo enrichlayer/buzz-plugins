@@ -693,6 +693,15 @@ function buttonUi(ctx) {
 	const service = uiService(ctx);
 	return hasButton(service) ? service : null;
 }
+function webRenderer(ctx) {
+	const reader = fieldOf(ctx.conversation, "linkPreviews");
+	const snapshot = fieldOf(reader, "snapshot");
+	if (typeof snapshot !== "function") return null;
+	const entries = snapshot.call(reader);
+	if (!Array.isArray(entries)) return null;
+	const entry = entries.find((item) => fieldOf(item, "key") === "buzz.web-previews/web");
+	return typeof fieldOf(entry, "matches") === "function" && typeof fieldOf(entry, "component") === "function" ? entry : null;
+}
 // src/youtube.ts
 /** The video ID of a YouTube watch, short, live or embed link, or null. */
 function youtubeId(value) {
@@ -1752,12 +1761,12 @@ function productVariant(link) {
 	return url && /^\/products\/[a-z0-9]+(?:-[a-z0-9]+)*\/?$/i.test(url.pathname) && /^\?variant=\d+$/.test(url.search) ? url : null;
 }
 /** Keep the selected variant when possible. If the read fails, ask the same store for the base product once. */
-async function readProduct(host, url, limited) {
+async function readProduct(host, url, limited, fallback) {
 	for (const target of [url.origin + url.pathname + url.search, url.origin + url.pathname]) try {
 		const page = await host.readPage(target, { timeoutMs: 1e4 });
 		if (page.status === 429) {
 			limited();
-			return teamPreview(host, url);
+			return fallback();
 		}
 		if (page.status >= 300 && page.status < 500 && page.status !== 404) break;
 		if (page.status !== 200) continue;
@@ -1767,32 +1776,14 @@ async function readProduct(host, url, limited) {
 			image: publicUrl(page.preview?.image)?.href
 		};
 	} catch {}
-	return productLabel(url);
-}
-/** Only a public Kodak product handle and numeric variant go to the team Worker. Like YouTube,
-* this uses Buzz's cookie-free public page reader. Never forward a fragment or arbitrary URL. */
-async function teamPreview(host, url) {
-	if (url.hostname !== "www.kodak.retopro.co") return productLabel(url);
-	const pageUrl = new URL(url.origin);
-	pageUrl.hostname = "buzz-product-preview.verticalint-cloudflare.workers.dev";
-	pageUrl.pathname = "/v1/kodak/" + url.pathname.split("/")[2] + "/" + url.searchParams.get("variant");
-	try {
-		const page = await host.readPage(pageUrl.href, { timeoutMs: 1e4 });
-		const title = page.preview?.title?.trim();
-		const image = publicUrl(page.preview?.image);
-		if (page.status === 200 && title && image?.origin === url.origin && image.pathname.startsWith("/cdn/shop/")) return {
-			title,
-			image: image.href
-		};
-	} catch {}
-	return productLabel(url);
+	return fallback();
 }
 function productLabel(url) {
 	return { title: url.pathname.split("/")[2].split("-").join(" ").replace(/ br /gi, " ") };
 }
 /** A channel and its thread can show the same product together. Share the read and back off
 * for a minute if the store rate limits it (readPage exposes no Retry-After header). */
-function createProducts(host) {
+function createProducts(host, recover) {
 	const pending = /* @__PURE__ */ new Map();
 	const limitedUntil = /* @__PURE__ */ new Map();
 	return (url) => {
@@ -1801,11 +1792,81 @@ function createProducts(host) {
 		if (running) return running;
 		const now = Date.now();
 		for (const [origin, until] of limitedUntil) if (until <= now) limitedUntil.delete(origin);
-		const request = (limitedUntil.has(url.origin) ? teamPreview(host, url) : readProduct(host, url, () => {
+		const fallback = async () => await recover(key) ?? productLabel(url);
+		const request = (limitedUntil.has(url.origin) ? fallback() : readProduct(host, url, () => {
 			limitedUntil.set(url.origin, Date.now() + 6e4);
-		})).finally(() => pending.delete(key));
+		}, fallback)).finally(() => pending.delete(key));
 		pending.set(key, request);
 		return request;
+	};
+}
+// src/public-page.ts
+var PREVIEW_HOST = "buzz-product-preview.verticalint-cloudflare.workers.dev";
+var PRIVATE = /(?:^|\.)(?:localhost|local|internal|intranet|lan|home|corp|arpa|localdomain|svc|consul|ts\.net|test|example|invalid|onion|localnet|private|alt)$/i;
+var ACCOUNT = /(?:^|\.)(?:linear\.app|intercom\.(?:com|io)|buzz\.xyz|cloudflareaccess\.com|accounts\.google\.com|login\.microsoftonline\.com|docs\.google\.com|drive\.google\.com|slack\.com|sharepoint\.com)$/i;
+var SECRET_PATH = /(?:^|\/)(?:auth|oauth2?|login|log-in|sign-?in|sign-?out|logout|sso|reset(?:-password)?|password|magic-link|invites?|unsubscribe|verify|callback|checkout|session|token|api-key|webhooks?)(?:[./;_-]|$)/i;
+var SECRET_KEY = /(?:token|secret|key|pass|auth|sig(?:nature)?|credential|session|jwt|code|nonce|ticket|saml|assertion|email|redirect|returnurl|^state$|^expires$|^x-amz|^x-goog|^sas$|^policy$)/i;
+function publicHost(host) {
+	return host.length <= 253 && /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*$/i.test(host) && !PRIVATE.test(host) && host !== "buzz-product-preview.verticalint-cloudflare.workers.dev";
+}
+/** Only send a public HTTPS page, without userinfo, fragments, signed URLs or account actions.
+* Buzz and the deployed Worker separately enforce public IPs when making the connection. */
+function shareablePage(value, base) {
+	try {
+		const url = new URL(value, base);
+		url.hash = "";
+		if (url.protocol !== "https:" || url.username || url.password || url.port || !publicHost(url.hostname) || ACCOUNT.test(url.hostname) || url.href.length > 2048) return null;
+		const path = decodeURIComponent(url.pathname);
+		if (SECRET_PATH.test(path) || /(?:^|[;?&])[^=]*?(?:token|session|secret|key|sig)=/i.test(path) || /[\\@\u0000-\u001f]|%[a-f0-9]{2}/i.test(path) || /(?:^|\/)[\w-]{40,}(?:\/|$)/.test(path) && /[A-Za-z0-9_]{32,}/.test(path)) return null;
+		for (const [name, data] of url.searchParams) if (SECRET_KEY.test(name) || /[@%]/.test(name) || /[@%]|:\/\/|[a-zA-Z0-9_-]{48,}/.test(data)) return null;
+		return url;
+	} catch {
+		return null;
+	}
+}
+// src/web.ts
+function teamUrl(link) {
+	const url = shareablePage(link);
+	if (!url) return;
+	const page = new URL(url.origin);
+	page.hostname = PREVIEW_HOST;
+	page.pathname = "/v2/" + url.hostname + url.pathname;
+	page.search = url.search;
+	return publicUrl(page.href)?.href;
+}
+/** The host reads only a metadata page, even if the service fails or redirects. */
+async function read(host, target) {
+	try {
+		const page = await host.readPage(target, { timeoutMs: 1e4 });
+		const title = page.preview?.title?.trim();
+		if (page.status !== 200 || !title) return null;
+		const image = page.preview?.image && shareablePage(page.preview.image);
+		return {
+			title,
+			image: image ? image.href : void 0
+		};
+	} catch {
+		return null;
+	}
+}
+/** One request across a thread and its channel. Keep recent outcomes only in memory. */
+function createRecovery(host) {
+	const cache = /* @__PURE__ */ new Map();
+	return (link) => {
+		const target = teamUrl(link);
+		if (!target) return Promise.resolve(null);
+		const known = cache.get(target);
+		if (known && known.until > Date.now()) return known.pending;
+		const pending = read(host, target);
+		cache.set(target, {
+			until: Date.now() + 6e4,
+			pending
+		});
+		if (cache.size > 128) {
+			const oldest = cache.keys().next();
+			if (!oldest.done) cache.delete(oldest.value);
+		}
+		return pending;
 	};
 }
 // src/runtime.ts
@@ -2294,7 +2355,8 @@ function apply(ctx) {
 		}
 	});
 	if (SmallCard && readsPages(ctx.host)) {
-		const readProduct = createProducts(ctx.host);
+		const recover = createRecovery(ctx.host);
+		const readProduct = createProducts(ctx.host, recover);
 		const ProductCard = ({ url, open, dismiss }) => {
 			const [product, setProduct] = useState();
 			const image = useHeldImage(product?.image);
@@ -2336,6 +2398,56 @@ function apply(ctx) {
 					url,
 					open: () => open?.() === true,
 					dismiss
+				});
+			}
+		});
+		const WebCard = ({ native, ...props }) => {
+			const [state, setState] = useState("loading");
+			const [page, setPage] = useState();
+			const image = useHeldImage(page?.image);
+			const { url, report } = props;
+			useEffect(() => {
+				if (state !== "empty") return;
+				let active = true;
+				recover(url).then((result) => {
+					if (active) setPage(result);
+				});
+				return () => {
+					active = false;
+				};
+			}, [state, url]);
+			const status = state !== "empty" ? state : page === void 0 ? "loading" : page ? "found" : "empty";
+			useEffect(() => {
+				report?.(status);
+			}, [report, status]);
+			if (!page || state !== "empty") return h(native.component, {
+				...props,
+				report: setState
+			});
+			return h(SmallCard, {
+				url,
+				open: () => props.open?.() === true,
+				dismiss: props.dismiss,
+				image,
+				title: page.title,
+				caption: new URL(url).hostname.replace(/^www\./, "")
+			});
+		};
+		linkPreviews(ctx).registerLinkPreview({
+			id: "web-recovery",
+			title: "Recover empty web previews",
+			order: 99,
+			drafts: true,
+			matches: (url) => !!teamUrl(url) && !!webRenderer(ctx)?.matches(url),
+			component(props) {
+				const quietHere = useQuiet();
+				const native = webRenderer(ctx);
+				if (!native) return null;
+				if (!props.messageId || quietHere) return h(native.component, props);
+				return h(WebCard, {
+					...props,
+					native,
+					key: props.url
 				});
 			}
 		});

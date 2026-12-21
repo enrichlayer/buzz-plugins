@@ -1,7 +1,6 @@
 // el-unfurl for Buzz: how links read in a message, for the sites Buzz does not cover itself. An X post's card shows
-// its text and images (X's oEmbed answer and embed widget, through host.request and host.requestBytes). Every other
-// public page's card is Buzz's own (its bundled Link previews), except a YouTube video's, which Buzz only labels inline
-// and el-unfurl draws at one fixed size in Buzz's preview rail. Posts are remembered in local storage and their
+// its text and images (X's oEmbed answer and embed widget, through host.request and host.requestBytes). For public web pages,
+// recover empty Buzz cards through the team service. YouTube videos and product variants have dedicated cards. Posts are remembered in local storage and their
 // images, downscaled, in the Cache API, so a card seen before paints in its first frame. A person can make channels quiet (no cards while that channel is
 // open, the team default from EL Hub applying where they have not chosen), and Linear issue, Intercom conversation
 // and GitLab merge request and issue links read as short names in every message. A Linear issue link gets no card.
