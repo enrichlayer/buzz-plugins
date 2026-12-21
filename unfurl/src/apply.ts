@@ -6,7 +6,7 @@ import {
   buttonUi, smallCardUi, readsPages, hasLinkRenderers, linkPreviews, navigationService, relayService, settingsCardsService, switchUi,
 } from "./host";
 import { openImageCache } from "./image-cache";
-import { productVariant, readProduct, type Product } from "./product";
+import { productVariant, createProducts, type Product } from "./product";
 import { createRuntime } from "./runtime";
 import { createPostStore } from "./store";
 import { localStorageOrUndefined } from "./standard/storage";
@@ -139,14 +139,14 @@ export function apply(ctx: Context): void {
 
   // Older hosts keep their own web card. A variant never changes the link Buzz opens or dismisses.
   if (SmallCard && readsPages(ctx.host)) {
-    const reader = ctx.host;
+    const readProduct = createProducts(ctx.host);
     const ProductCard = ({ url, open, dismiss }: { url: string; open: () => boolean; dismiss: (() => Promise<void>) | undefined }) => {
       const [product, setProduct] = useState<Product>();
       const image = useHeldImage(product?.image);
       useEffect(() => {
         let active = true;
         const variant = productVariant(url);
-        if (variant) void readProduct(reader, variant).then(value => { if (active) setProduct(value); });
+        if (variant) void readProduct(variant).then(value => { if (active) setProduct(value); });
         return () => { active = false; };
       }, [url]);
       return h(SmallCard, {

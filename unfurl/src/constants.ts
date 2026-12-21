@@ -11,7 +11,7 @@ export const MAX_STORE_CHARS = 100_000;
  */
 export const MAX_IMAGE_CACHE_BYTES = 100 * 1024 * 1024;
 export const IMAGE_CACHE_NAME = "enrichlayer.unfurl.media.v1";
-export const IMAGE_TYPES: readonly string[] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+export const IMAGE_TYPES: readonly string[] = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"];
 export const MAX_IMAGE_BYTES = 1024 * 1024;
 /** A stored post is fetched again at most once a day. */
 export const REFRESH_AFTER_MS = 24 * 60 * 60_000;

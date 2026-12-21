@@ -12,7 +12,8 @@ page's head and YouTube's own watch page names its title further in, so el-unfur
 music.youtube.com page, and the thumbnail from i.ytimg.com. The video plays on YouTube.
 
 On Buzz 1.0.16 and later, a store link like `/products/camera?variant=123` gets a small product card.
-If the variant page fails to load or has no title, el-unfurl tries the product page without the variant.
+If the variant page times out, is missing or has no title, el-unfurl tries the product page without the variant.
+The channel and thread share a pending read. If the store rate limits a request, previews pause reads from that store for one minute.
 The link still opens the selected variant. If neither read works, the card uses the product name from the address.
 
 Every other public link's card is Buzz's own: its bundled **Link previews** plugin draws web pages, at a fixed size.

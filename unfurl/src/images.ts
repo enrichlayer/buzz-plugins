@@ -23,13 +23,14 @@ export function imageFits(bytes: Uint8Array, maxPixels: number): boolean {
   return !!size && size.width * size.height <= maxPixels;
 }
 
-/** Width and height from a PNG, GIF, JPEG or WebP header, or null. Reads only the image's own binary header. */
+/** Width and height from a PNG, GIF, JPEG, AVIF or WebP header, or null. Reads only the image's own binary header. */
 export function imageSize(bytes: Uint8Array): ImageDimensions | null {
   const at = (i: number, n: number) => bytes.length >= i + n;
   const be16 = (i: number) => bytes[i] << 8 | bytes[i + 1];
   const le16 = (i: number) => bytes[i] | bytes[i + 1] << 8;
   const le24 = (i: number) => bytes[i] | bytes[i + 1] << 8 | bytes[i + 2] << 16;
   const be32 = (i: number) => (bytes[i] << 24 >>> 0) + (bytes[i + 1] << 16) + (bytes[i + 2] << 8) + bytes[i + 3];
+  if (at(0, 16) && String.fromCharCode(...bytes.subarray(4, 12)) === "ftypavif") return avifSize(bytes);
   if (at(0, 24) && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return knownSize(be32(16), be32(20));
   if (at(0, 10) && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return gifSize(bytes, le16);
   if (at(0, 30) && String.fromCharCode(...bytes.subarray(0, 4)) === "RIFF" && String.fromCharCode(...bytes.subarray(8, 12)) === "WEBP") {
@@ -54,6 +55,36 @@ export function imageSize(bytes: Uint8Array): ImageDimensions | null {
     }
   }
   return null;
+}
+
+/** Read the spatial extents only inside AVIF's meta/iprp/ipco property boxes.
+ * Bound every box by its parent and use the largest dimensions across items. */
+function avifSize(bytes: Uint8Array): ImageDimensions | null {
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const word = (offset: number) => data.getUint32(offset);
+  const path = ["meta", "iprp", "ipco", "ispe"];
+  let width = 0;
+  let height = 0;
+  function walk(start: number, end: number, depth: number): boolean {
+    let i = start;
+    while (i + 8 <= end) {
+      const size = word(i);
+      if (size < 8 || size > end - i) return false;
+      const name = String.fromCharCode(...bytes.subarray(i + 4, i + 8));
+      if (name === path[depth]) {
+        if (name === "ispe") {
+          if (size !== 20 || word(i + 8) !== 0) return false;
+          const item = knownSize(word(i + 12), word(i + 16));
+          if (!item) return false;
+          width = Math.max(width, item.width);
+          height = Math.max(height, item.height);
+        } else if (!walk(i + (name === "meta" ? 12 : 8), i + size, depth + 1)) return false;
+      }
+      i += size;
+    }
+    return i === end;
+  }
+  return walk(0, bytes.length, 0) ? knownSize(width, height) : null;
 }
 
 /**

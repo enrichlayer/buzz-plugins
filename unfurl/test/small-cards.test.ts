@@ -31,7 +31,11 @@ function harness(t: TestContext, overrides: object = {}) {
   });
   const render = (id: string, props: Partial<CardProps> & { size?: "small" }) =>
     React.act(async () => root.render(h(present(renderers[id]).component, { open: () => false, url: "", ...props })));
-  return { render, drawn, renderers };
+  const renderTwice = (url: string) => React.act(async () => {
+    const card = present(renderers["product-variant"]).component;
+    root.render(h(React.Fragment, null, h(card, { url }), h(card, { url })));
+  });
+  return { render, drawn, renderers, renderTwice };
 }
 
 test("an X post in the small slot is Buzz's SmallCard: its text, then author and x.com, with Buzz's remove control", async (t) => {
@@ -100,4 +104,28 @@ test("a variant with a title needs one read, missing metadata still leaves a rea
   await render("product-variant", { url: variant + "1", size: "small" });
   assert.equal(present(drawn.at(-1)).title, "kodak charmera keychain digital camera blind box");
   assert.equal(reads, 3);
+});
+
+test("a rate-limited product leaves the store alone for a minute across channel and thread views", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  let reads = 0;
+  const { render } = harness(t, {
+    async readPage() { reads++; return { status: 429 }; },
+  });
+  await render("product-variant", { url: variant, size: "small" });
+  await render("product-variant", { url: variant + "1", size: "small" });
+  assert.equal(reads, 1);
+  t.mock.timers.tick(60_000);
+  await render("product-variant", { url: variant, size: "small" });
+  assert.equal(reads, 2);
+});
+
+test("simultaneous product cards share one page read", async t => {
+  let reads = 0;
+  const { renderTwice } = harness(t, {
+    async readPage() { reads++; return { status: 200, preview: { title: "Camera" } }; },
+  });
+  await renderTwice(variant);
+  assert.equal(reads, 1);
+  assert.equal(document.querySelectorAll("a[data-small]").length, 2);
 });

@@ -19,7 +19,8 @@ var IMAGE_TYPES = [
 	"image/jpeg",
 	"image/png",
 	"image/webp",
-	"image/gif"
+	"image/gif",
+	"image/avif"
 ];
 var MAX_IMAGE_BYTES = 1048576;
 /** A stored post is fetched again at most once a day. */
@@ -797,13 +798,14 @@ function imageFits(bytes, maxPixels) {
 	const size = imageSize(bytes);
 	return !!size && size.width * size.height <= maxPixels;
 }
-/** Width and height from a PNG, GIF, JPEG or WebP header, or null. Reads only the image's own binary header. */
+/** Width and height from a PNG, GIF, JPEG, AVIF or WebP header, or null. Reads only the image's own binary header. */
 function imageSize(bytes) {
 	const at = (i, n) => bytes.length >= i + n;
 	const be16 = (i) => bytes[i] << 8 | bytes[i + 1];
 	const le16 = (i) => bytes[i] | bytes[i + 1] << 8;
 	const le24 = (i) => bytes[i] | bytes[i + 1] << 8 | bytes[i + 2] << 16;
 	const be32 = (i) => (bytes[i] << 24 >>> 0) + (bytes[i + 1] << 16) + (bytes[i + 2] << 8) + bytes[i + 3];
+	if (at(0, 16) && String.fromCharCode(...bytes.subarray(4, 12)) === "ftypavif") return avifSize(bytes);
 	if (at(0, 24) && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) return knownSize(be32(16), be32(20));
 	if (at(0, 10) && bytes[0] === 71 && bytes[1] === 73 && bytes[2] === 70) return gifSize(bytes, le16);
 	if (at(0, 30) && String.fromCharCode(...bytes.subarray(0, 4)) === "RIFF" && String.fromCharCode(...bytes.subarray(8, 12)) === "WEBP") {
@@ -838,6 +840,40 @@ function imageSize(bytes) {
 		}
 	}
 	return null;
+}
+/** Read the spatial extents only inside AVIF's meta/iprp/ipco property boxes.
+* Bound every box by its parent and use the largest dimensions across items. */
+function avifSize(bytes) {
+	const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+	const word = (offset) => data.getUint32(offset);
+	const path = [
+		"meta",
+		"iprp",
+		"ipco",
+		"ispe"
+	];
+	let width = 0;
+	let height = 0;
+	function walk(start, end, depth) {
+		let i = start;
+		while (i + 8 <= end) {
+			const size = word(i);
+			if (size < 8 || size > end - i) return false;
+			const name = String.fromCharCode(...bytes.subarray(i + 4, i + 8));
+			if (name === path[depth]) {
+				if (name === "ispe") {
+					if (size !== 20 || word(i + 8) !== 0) return false;
+					const item = knownSize(word(i + 12), word(i + 16));
+					if (!item) return false;
+					width = Math.max(width, item.width);
+					height = Math.max(height, item.height);
+				} else if (!walk(i + (name === "meta" ? 12 : 8), i + size, depth + 1)) return false;
+			}
+			i += size;
+		}
+		return i === end;
+	}
+	return walk(0, bytes.length, 0) ? knownSize(width, height) : null;
 }
 /**
 * A GIF's decoded size: its screen, grown to hold the largest frame named by an image descriptor in the first
@@ -1716,9 +1752,10 @@ function productVariant(link) {
 	return url && /^\/products\/[a-z0-9]+(?:-[a-z0-9]+)*\/?$/i.test(url.pathname) && /^\?variant=\d+$/.test(url.search) ? url : null;
 }
 /** Keep the selected variant when possible. If the read fails, ask the same store for the base product once. */
-async function readProduct(host, url) {
+async function readProduct(host, url, limited) {
 	for (const target of [url.origin + url.pathname + url.search, url.origin + url.pathname]) try {
 		const page = await host.readPage(target, { timeoutMs: 1e4 });
+		if (page.status === 429) limited();
 		if (page.status >= 300 && page.status < 500 && page.status !== 404) break;
 		if (page.status !== 200) continue;
 		const title = page.preview?.title?.trim();
@@ -1727,7 +1764,29 @@ async function readProduct(host, url) {
 			image: publicUrl(page.preview?.image)?.href
 		};
 	} catch {}
+	return productLabel(url);
+}
+function productLabel(url) {
 	return { title: url.pathname.split("/")[2].split("-").join(" ").replace(/ br /gi, " ") };
+}
+/** A channel and its thread can show the same product together. Share the read and back off
+* for a minute if the store rate limits it (readPage exposes no Retry-After header). */
+function createProducts(host) {
+	const pending = /* @__PURE__ */ new Map();
+	const limitedUntil = /* @__PURE__ */ new Map();
+	return (url) => {
+		const key = url.origin + url.pathname + url.search;
+		const running = pending.get(key);
+		if (running) return running;
+		const now = Date.now();
+		for (const [origin, until] of limitedUntil) if (until <= now) limitedUntil.delete(origin);
+		if (limitedUntil.has(url.origin)) return Promise.resolve(productLabel(url));
+		const request = readProduct(host, url, () => {
+			limitedUntil.set(url.origin, Date.now() + 6e4);
+		}).finally(() => pending.delete(key));
+		pending.set(key, request);
+		return request;
+	};
 }
 // src/runtime.ts
 function createRuntime({ ctx, now, imageCache, store, owners }) {
@@ -2215,14 +2274,14 @@ function apply(ctx) {
 		}
 	});
 	if (SmallCard && readsPages(ctx.host)) {
-		const reader = ctx.host;
+		const readProduct = createProducts(ctx.host);
 		const ProductCard = ({ url, open, dismiss }) => {
 			const [product, setProduct] = useState();
 			const image = useHeldImage(product?.image);
 			useEffect(() => {
 				let active = true;
 				const variant = productVariant(url);
-				if (variant) readProduct(reader, variant).then((value) => {
+				if (variant) readProduct(variant).then((value) => {
 					if (active) setProduct(value);
 				});
 				return () => {
