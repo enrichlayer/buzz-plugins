@@ -2,7 +2,7 @@
 
 ## What it does
 
-Provision creates the team's four agents (Tools Orchestrator, Tools Engineering, Tools Marketing and Tools Sales) in
+Provision creates personal role agents (Tools Assistant, Tools Engineering, Tools Marketing and Tools Sales) in
 the Buzz community you have selected, and fixes agents whose stored type Buzz cannot run. It works only in the Buzz
 desktop app: Buzz has no plugin API that creates an agent, so Provision calls the app's own agent commands.
 
@@ -10,11 +10,14 @@ desktop app: Buzz has no plugin API that creates an agent, so Provision calls th
 
 1. Sign in to Buzz and select the community, then open the Provision page.
 2. Press **Check team agents**. The table lists each role as present or missing, with its public key and agent type.
-3. Press **Create N missing agents** to create the missing roles. Only the roles listed by the last check are created,
-   and only for the same community.
-4. If a role's type needs repair, press **Fix type** in its row. To fix an agent that is not in the table, open
+3. Give any missing role a nickname or keep its default. Provision reserves the Factory and Orchestrator prefixes for automation. Someone else can pick the same nickname in their own account.
+4. Press **Create N missing agents** to create the missing roles. Only the roles listed by the last check are created,
+   and only for the same community. Provision remembers newly created public keys on this device by community, owner and role. A rename keeps the link. If a linked agent goes missing, check its status in Agents before replacing it.
+5. If a role's type needs repair, press **Fix type** in its row. To fix an agent that is not in the table, open
    **Repair a stranded agent**, paste its 64-character public key and press **Repair type to …**.
-5. **Configure agents** opens Buzz's Agents page.
+6. **Configure agents** opens Buzz's Agents page.
+
+An existing Tools Orchestrator still fills the assistant role. This page never issues official orchestrator identities. The naming check covers Provision. A name alone does not prove that another Buzz client registered an official bot.
 
 If the community's address is not a relay URL, open **Use a different relay** and type the relay address.
 
@@ -37,10 +40,13 @@ It uses these Buzz services (`inject` in `src/index.ts`):
 - `pages`: to add the Provision page.
 - `navigation`: to open Buzz's Agents page.
 
-It also reads two services when Buzz has them: `agents`, for the registered agent types, and `communityReader`, for
+Provision uses Buzz’s text fields when the ui service is available. It also reads `agents`, for the registered agent types, and `communityReader`, for
 the signed-in owner and the selected community.
 
 ## What it stores and shares
+
+Provision stores newly created public keys in localStorage under `enrichlayer.provision:role:v1:<relay>:<owner>:<role>`.
+It saves no credentials there.
 
 At start it records its version in localStorage under `enrichlayer.plugin-version:enrichlayer.provision`, which EL
 Hub reads. After each check it writes the result to sessionStorage under `el.readiness.v1:roles:<origin>:<owner>`

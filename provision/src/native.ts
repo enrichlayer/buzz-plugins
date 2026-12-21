@@ -1,6 +1,6 @@
 // The desktop app's native agent store: list, create and retype agents through Tauri's invoke.
 import { fieldOf, hasFields } from "./standard/json";
-import { planProvisioning } from "./team";
+import { normalizeName, planProvisioning, relayKey, reservedName } from "./team";
 import type { AgentSummary, NativeInvoke, ProvisionResult, ProvisionRow, TeamRole } from "./types";
 
 const SET_TYPE = "app_agent_set_type";
@@ -36,6 +36,7 @@ export async function provisionTeam({
   list = LIST,
   inspectOnly = false,
   approvedRoles,
+  remember,
 }: {
   spec: readonly TeamRole[];
   invoke?: NativeInvoke;
@@ -46,6 +47,7 @@ export async function provisionTeam({
   list?: string;
   inspectOnly?: boolean;
   approvedRoles?: ReadonlySet<string>;
+  remember?: (role: string, pubkey: string) => void;
 }): Promise<ProvisionResult> {
   if (!invoke) {
     return {
@@ -65,7 +67,7 @@ export async function provisionTeam({
   }
   // Native boundary: app_agent_list returns Vec<AppAgentSummary> (Buzz src-tauri/src/app_agents.rs), used unchecked as before.
   const existing = (await invoke(list)) as readonly AgentSummary[] | null | undefined;
-  const { ready, create: missing } = planProvisioning({ spec, existing, owner, relay, agentType });
+  const { ready, create: absent } = planProvisioning({ spec, existing, owner, relay, agentType });
   const rows = ready.map(({ role, agent, mismatch }): ProvisionRow => ({
     role: role.role,
     name: agent.name,
@@ -74,8 +76,30 @@ export async function provisionTeam({
     state: "present",
     mismatch,
   }));
+  const missing = absent.filter(role => !role.pubkey);
+  for (const role of absent.filter(role => role.pubkey)) {
+    rows.push({ ...role, state: "unavailable", error: "Linked identity unavailable. Check its archive status in Agents." });
+  }
   if (inspectOnly) {
     return { status: "checked", rows: [...rows, ...missing.map(missingRow)] };
+  }
+  const requested = missing.filter(role => !approvedRoles || approvedRoles.has(role.role));
+  const desired = (role: TeamRole) => role.nickname?.trim() || role.name;
+  const pendingNames = requested.map(role => normalizeName(desired(role)));
+  // Re-check the canonical role independently of the proposed nickname. An
+  // unrelated personal agent with that nickname must never become a role.
+  const occupied = new Set((existing ?? []).filter(agent => !agent.deleted &&
+    (!agent.owner || agent.owner === owner) &&
+    (!agent.relay || relayKey(agent.relay) === relayKey(relay))).map(agent => normalizeName(agent.name)));
+  const collision = requested.some(role => {
+    const value = normalizeName(desired(role));
+    return !value || reservedName(value) || occupied.has(value) ||
+      spec.some(other => other.role !== role.role &&
+        normalizeName(other.name) === value);
+  });
+  if (collision || new Set(pendingNames).size !== requested.length) {
+    return { status: "blocked", error: "Choose distinct personal names. Factory and Orchestrator are reserved for automation.",
+      rows: [...rows, ...missing.map(missingRow)] };
   }
   for (const role of missing) {
     if (approvedRoles && !approvedRoles.has(role.role)) {
@@ -88,14 +112,18 @@ export async function provisionTeam({
         destination: relay,
         owner,
         agentType,
-        name: role.name,
+        name: desired(role),
       })) as AgentSummary | null | undefined;
-      rows.push({ role: role.role, name: agent?.name ?? role.name, pubkey: agent?.pubkey, type: agent?.type ?? agentType, state: "created" });
+      if (remember) {
+        if (!agent?.pubkey || !/^[a-f0-9]{64}$/.test(agent.pubkey)) throw new Error("Check the new identity in Agents. Buzz returned no public key.");
+        remember(role.role, agent.pubkey);
+      }
+      rows.push({ role: role.role, name: agent?.name ?? desired(role), pubkey: agent?.pubkey, type: agent?.type ?? agentType, state: "created" });
     } catch (error) {
       rows.push({ role: role.role, name: role.name, state: "failed", error: String(error) });
     }
   }
-  const failed = rows.filter((row) => row.state === "failed");
+  const failed = rows.filter((row) => row.state === "failed" || row.state === "unavailable");
   return {
     status: failed.length ? "partial" : "ok",
     rows,

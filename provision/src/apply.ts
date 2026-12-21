@@ -2,7 +2,9 @@
 import type { Context, Navigation, Page } from "@buzz/author";
 import type { ComponentProps } from "react";
 import { nativeInvoke, provisionTeam, repairType } from "./native";
+import type { PluginUi } from "./standard/host";
 import { messageOf } from "./standard/errors";
+import { readStored, writeStored, removeStored } from "./standard/storage";
 import { fieldOf } from "./standard/json";
 import { BUZZ_COMPONENT_CSS, PAGE_RULES_CSS, PROVISION_CSS } from "./styles";
 import { TEAM_SPEC, relayKey, resolveAgentType, targetFromSnapshot } from "./team";
@@ -32,7 +34,7 @@ function thrownText(error: unknown): string {
 }
 
 /** A role still to create: its identity is missing, or creating it failed. */
-function toCreate(row: ProvisionRow): boolean {
+function toCreate(row: TableRow): boolean {
   return row.state === "missing" || row.state === "failed";
 }
 
@@ -53,11 +55,18 @@ export function apply(ctx: Context) {
     route: { version: 1, validate: (params) => TEAM_SPEC.some(role => role.role === fieldOf(params, "role")) },
     component: function ProvisionPage({ navigation }: PageProps = {}) {
       const opened = navigation?.target;
+      const textField = (value: string, onValueChange: (text: string) => void, label?: string) => {
+        const { Input } = (ctx.reflect.get("ui") as PluginUi | undefined) ?? {};
+        const props = { value, disabled: Boolean(busy), "aria-label": label, placeholder: label ? undefined : "https://community.example" };
+        return Input ? h(Input, { ...props, onValueChange }) :
+          h("input", { type: label ? "text" : "url", ...props, onChange: e => onValueChange(e.target.value) });
+      };
       const requestedRole = TEAM_SPEC.find(
         role => role.role === fieldOf((opened && "route" in opened ? opened.route : undefined)?.params, "role"),
       );
       const roleRow = React.useRef<HTMLTableRowElement>(null);
       const [report, setReport] = React.useState<Report | null>(null);
+      const [names, setNames] = React.useState<Record<string, string>>({});
       const [busy, setBusy] = React.useState<Busy>("");
       const [relay, setRelay] = React.useState("");
       const [repairs, setRepairs] = React.useState<Readonly<Record<string, RepairState | undefined>>>({});
@@ -82,7 +91,7 @@ export function apply(ctx: Context) {
 
       React.useEffect(() => {
         if (!report?.target?.owner || !report.target.relay || !report.observedAt) return;
-        const unresolved = reportRows.filter(row => toCreate(row) || row.mismatch);
+        const unresolved = reportRows.filter(row => toCreate(row) || row.state === "unavailable" || row.mismatch);
         const first: ProvisionRow | undefined = unresolved[0];
         const unavailable = !reportRows.length || !report.agentType;
         const observation = {
@@ -122,8 +131,24 @@ export function apply(ctx: Context) {
         setBusy(inspectOnly ? "check" : "create");
         try {
           // A write rechecks the store and is limited to the roles in the last preview.
+          if (!sameTarget) setNames({});
+          const binding = (role: string) => `enrichlayer.provision:role:v1:${relayKey(selected.relay)}:${selected.owner}:${role}`;
+          if (!inspectOnly && (!writeStored(binding("probe"), "1") || !removeStored(binding("probe")))) {
+            throw new Error("Enable local storage to remember your agent keys before creating them.");
+          }
+          const spec = TEAM_SPEC.map(role => {
+            const key = readStored(binding(role.role));
+            return {
+              ...role,
+              ...(key && /^[a-f0-9]{64}$/.test(key) ? { pubkey: key } : {}),
+              ...(sameTarget && names[role.role]?.trim() ? { nickname: names[role.role] } : {}),
+            };
+          });
           const result = await provisionTeam({
-            spec: TEAM_SPEC,
+            spec,
+            remember: (role, key) => {
+              if (!writeStored(binding(role), key)) throw new Error("Could not save the agent link. Check Agents before retrying.");
+            },
             approvedRoles: new Set(missing.map(row => row.role)),
             invoke: nativeInvoke(),
             ...selected,
@@ -217,16 +242,10 @@ export function apply(ctx: Context) {
             "label",
             null,
             "Relay address",
-            h("input", {
-              type: "url",
-              placeholder: "https://community.example",
-              value: relay,
-              disabled: Boolean(busy),
-              onChange: (e) => {
-                setRelay(e.target.value);
-                setReport(null);
-                setRepairs({});
-              },
+            textField(relay, value => {
+              setRelay(value);
+              setReport(null);
+              setRepairs({});
             }),
           ),
         ),
@@ -268,7 +287,7 @@ export function apply(ctx: Context) {
         ),
         navigationError && h("p", { role: "alert" }, navigationError),
         missing.length > 0 &&
-          h("p", { className: "meta" }, "To create · ", missing.map((row) => row.name).join(", ")),
+          h("p", { className: "meta" }, "Choose personal names below. Factory and Orchestrator are reserved for automation."),
         report?.error && h("p", { role: "alert" }, report.error),
         h(
           "table",
@@ -292,7 +311,10 @@ export function apply(ctx: Context) {
                 "tr",
                 { key: row.role, ...(requestedRole?.role === row.role ? { ref: roleRow, tabIndex: -1, "aria-label": row.name } : {}) },
                 h("td", null, row.role),
-                h("td", null, row.name),
+                h("td", null, toCreate(row)
+                  ? textField(names[row.role] ?? row.name ?? "", value => setNames({ ...names, [row.role]: value }),
+                      `Personal name for ${row.role}`)
+                  : row.name),
                 h("td", null, row.state),
                 h(
                   "td",
