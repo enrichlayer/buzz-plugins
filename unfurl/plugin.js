@@ -599,7 +599,7 @@ function createHiddenCards({ storage, events, scope }) {
 }
 // src/links.ts
 /** Names that resolve only inside a network: the host refuses private addresses, but a name on a VPN can resolve publicly. */
-var LOCAL_NAME = /(?:^|\.)(?:localhost|local|internal|intranet|lan|home|corp|home\.arpa|test|example|invalid|onion)$/i;
+var LOCAL_NAME = /(?:^|\.)(?:localhost|local|internal|intranet|lan|home|corp|arpa|localdomain|svc|consul|ts\.net|test|example|invalid|onion)$/i;
 /** `value` (resolved against `base`) as an https URL on a public name, or null. Every hop is checked here. */
 function publicUrl(value, base) {
 	if (typeof value !== "string" || !value || value.length > 2048) return null;
@@ -609,7 +609,7 @@ function publicUrl(value, base) {
 	} catch {
 		return null;
 	}
-	const name = url.hostname.replace(/\.$/, "");
+	const name = url.hostname.replace(/\.+$/, "");
 	if (url.protocol !== "https:" || url.username || url.password || url.port && url.port !== "443" || !name.includes(".") || LOCAL_NAME.test(name) || /^[\d.]+$/.test(name) || name.startsWith("[") || url.href.length > 2048) return null;
 	return url;
 }
@@ -1705,8 +1705,29 @@ function createCards(react, runtime, videos, ui, SmallCard = null) {
 	}
 	return {
 		PostCard,
-		VideoCard
+		VideoCard,
+		useHeldImage
 	};
+}
+// src/product.ts
+/** Only storefront product links with a single numeric variant. Never strip arbitrary query parameters. */
+function productVariant(link) {
+	const url = publicUrl(link);
+	return url && /^\/products\/[a-z0-9]+(?:-[a-z0-9]+)*\/?$/i.test(url.pathname) && /^\?variant=\d+$/.test(url.search) ? url : null;
+}
+/** Keep the selected variant when possible. If the read fails, ask the same store for the base product once. */
+async function readProduct(host, url) {
+	for (const target of [url.origin + url.pathname + url.search, url.origin + url.pathname]) try {
+		const page = await host.readPage(target, { timeoutMs: 1e4 });
+		if (page.status >= 300 && page.status < 500 && page.status !== 404) break;
+		if (page.status !== 200) continue;
+		const title = page.preview?.title?.trim();
+		if (title) return {
+			title,
+			image: publicUrl(page.preview?.image)?.href
+		};
+	} catch {}
+	return { title: url.pathname.split("/")[2].split("-").join(" ").replace(/ br /gi, " ") };
 }
 // src/runtime.ts
 function createRuntime({ ctx, now, imageCache, store, owners }) {
@@ -2087,12 +2108,13 @@ function apply(ctx) {
 		ctx.effect?.(() => () => sheet.remove());
 	}
 	const videos = createVideos(() => ctx.host);
-	const { PostCard, VideoCard } = createCards({
+	const SmallCard = smallCardUi(ctx);
+	const { PostCard, VideoCard, useHeldImage } = createCards({
 		createElement,
 		useEffect,
 		useRef,
 		useState
-	}, runtime, videos, buttonUi(ctx), smallCardUi(ctx));
+	}, runtime, videos, buttonUi(ctx), SmallCard);
 	const h = createElement;
 	const windowEvents = typeof globalThis.window?.addEventListener === "function" ? globalThis.window : null;
 	const quiet = createQuietChannels({
@@ -2192,6 +2214,53 @@ function apply(ctx) {
 			}) : null;
 		}
 	});
+	if (SmallCard && readsPages(ctx.host)) {
+		const reader = ctx.host;
+		const ProductCard = ({ url, open, dismiss }) => {
+			const [product, setProduct] = useState();
+			const image = useHeldImage(product?.image);
+			useEffect(() => {
+				let active = true;
+				const variant = productVariant(url);
+				if (variant) readProduct(reader, variant).then((value) => {
+					if (active) setProduct(value);
+				});
+				return () => {
+					active = false;
+				};
+			}, [url]);
+			return h(SmallCard, {
+				url,
+				open,
+				dismiss,
+				loading: !product,
+				image,
+				title: product?.title,
+				caption: new URL(url).hostname.replace(/^www\./, "")
+			});
+		};
+		linkPreviews(ctx).registerLinkPreview({
+			id: "product-variant",
+			title: "Product variants",
+			order: 90,
+			matches: (url) => productVariant(url) !== null,
+			rail: true,
+			sizes: () => ({
+				small: true,
+				prefer: "small"
+			}),
+			component({ url, open, messageId, dismiss }) {
+				const quietHere = useQuiet();
+				const { isHidden } = useClose(url, messageId, dismiss);
+				return quietHere || isHidden ? null : h(ProductCard, {
+					key: url,
+					url,
+					open: () => open?.() === true,
+					dismiss
+				});
+			}
+		});
+	}
 	linkPreviews(ctx).registerLinkPreview({
 		id: "linear-no-card",
 		title: "Linear issue links",

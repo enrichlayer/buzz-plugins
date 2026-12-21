@@ -11,7 +11,7 @@ import { host, present, type CardProps, type Renderer } from "./fakes.ts";
 const h = React.createElement;
 type Drawn = { url: string; title: unknown; caption?: unknown; image?: string; loading?: boolean; dismiss?: unknown };
 
-function harness(t: TestContext) {
+function harness(t: TestContext, overrides: object = {}) {
   const { window } = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   localStorage.setItem(POST_STORE_KEY, JSON.stringify({ v: 1, posts: [["20", { author: "Jack", handle: "@jack", text: "Hello world", media: [], checkedAt: Date.now() }]] }));
@@ -20,7 +20,7 @@ function harness(t: TestContext) {
   function SmallCard(props: Drawn) { drawn.push(props); return h("a", { "data-small": "", href: props.url }, String(props.title)); }
   apply(host({
     react: React,
-    host: { async request() { return { status: 404, body: "" }; }, readPage: () => new Promise(() => {}), async requestBytes() { return { status: 404, headers: {}, body: new Uint8Array() }; } },
+    host: { async request() { return { status: 404, body: "" }; }, readPage: () => new Promise(() => {}), async requestBytes() { return { status: 404, headers: {}, body: new Uint8Array() }; }, ...overrides },
     conversation: { ui: { SmallCard }, registerLinkPreview(value: Renderer) { renderers[value.id] = value; } },
   }));
   const root = createRoot(present(document.querySelector("main")));
@@ -31,7 +31,7 @@ function harness(t: TestContext) {
   });
   const render = (id: string, props: Partial<CardProps> & { size?: "small" }) =>
     React.act(async () => root.render(h(present(renderers[id]).component, { open: () => false, url: "", ...props })));
-  return { render, drawn };
+  return { render, drawn, renderers };
 }
 
 test("an X post in the small slot is Buzz's SmallCard: its text, then author and x.com, with Buzz's remove control", async (t) => {
@@ -53,4 +53,51 @@ test("a YouTube video in the small slot is Buzz's SmallCard, loading until its t
   assert.equal(last.title, "YouTube video");
   assert.equal(last.caption, "YouTube");
   assert.equal(last.loading, true);
+});
+
+const product = "https://www.kodak.retopro.co/products/kodak-charmera-br-keychain-digital-camera-blind-box";
+const variant = product + "?variant=51040726515876";
+
+test("a failed variant read recovers the product title and thumbnail while opening the original variant", async t => {
+  const reads: string[] = [];
+  const image = "https://www.kodak.retopro.co/cdn/shop/files/photo.jpg";
+  const { render, drawn, renderers } = harness(t, {
+    async readPage(url: string) {
+      reads.push(url);
+      if (url === variant) throw new Error("timeout");
+      return { status: 200, preview: { title: "KODAK CHARMERA", image } };
+    },
+    async requestBytes({ url }: { url: string }) {
+      reads.push(url);
+      return { status: 200, headers: { "content-type": "image/gif" },
+        body: new Uint8Array(Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64")) };
+    },
+  });
+  const renderer = present(renderers["product-variant"]);
+  assert.ok(renderer.matches(variant));
+  for (const url of [product, variant + "&key=1", variant.replace("www.kodak.retopro.co", "shop.local"), variant.replace("https:", "http:")]) {
+    assert.equal(renderer.matches(url), false);
+  }
+  await render(renderer.id, { url: variant, size: "small" });
+  const card = present(drawn.at(-1));
+  assert.deepEqual(reads, [variant, product, image]);
+  assert.equal(card.title, "KODAK CHARMERA");
+  assert.equal(card.url, variant);
+  assert.equal(card.caption, "kodak.retopro.co");
+  assert.match(present(card.image), /^blob:/);
+});
+
+test("a variant with a title needs one read, missing metadata still leaves a readable name", async t => {
+  let reads = 0;
+  const { render, drawn } = harness(t, {
+    async readPage() {
+      return ++reads === 1 ? { status: 200, preview: { title: "Selected camera", image: "http://shop.local/image" } } : { status: 200 };
+    },
+  });
+  await render("product-variant", { url: variant, size: "small" });
+  assert.equal(present(drawn.at(-1)).title, "Selected camera");
+  assert.equal(reads, 1);
+  await render("product-variant", { url: variant + "1", size: "small" });
+  assert.equal(present(drawn.at(-1)).title, "kodak charmera keychain digital camera blind box");
+  assert.equal(reads, 3);
 });

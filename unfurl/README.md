@@ -11,6 +11,10 @@ Buzz's own small link card (its SmallCard, the size of its web page cards), so n
 page's head and YouTube's own watch page names its title further in, so el-unfurl reads the same video's
 music.youtube.com page, and the thumbnail from i.ytimg.com. The video plays on YouTube.
 
+On Buzz 1.0.16 and later, a store link like `/products/camera?variant=123` gets a small product card.
+If the variant page fails to load or has no title, el-unfurl tries the product page without the variant.
+The link still opens the selected variant. If neither read works, the card uses the product name from the address.
+
 Every other public link's card is Buzz's own: its bundled **Link previews** plugin draws web pages, at a fixed size.
 
 In every message, some long links read as short names after their site's mark, in the link's own colour:
@@ -69,8 +73,8 @@ nothing changes for anyone until they switch a channel. A change applies at once
 - `https://publish.x.com`: a post's author and text, by its post ID.
 - `https://cdn.syndication.twimg.com`: the metadata of a post's photos and videos.
 - `https://pbs.twimg.com`: the small photos and video thumbnails a post card shows.
-- `publicPages`: to read a YouTube video's title. Buzz fetches the page without cookies.
-- `publicImages`: to read a post's photos and a video's thumbnail.
+- `publicPages`: to read video and product titles. Buzz fetches the page without cookies.
+- `publicImages`: to read a post's photos and video and product thumbnails.
 
 The plugin uses these Buzz services (`inject` in `src/index.ts`):
 
@@ -86,7 +90,7 @@ It also uses Buzz's own switch from its optional `ui` service, where Buzz has it
 ## What it stores and shares
 
 When Buzz displays a post link, this device asks X for the post by its ID; X sees your IP address and the requested
-IDs. For a YouTube link, Buzz fetches the video's title and thumbnail from YouTube, without cookies; YouTube sees your
+IDs. For a product link, the store and image provider see your IP address and the requested addresses. For a YouTube link, Buzz fetches the video's title and thumbnail from YouTube, without cookies; YouTube sees your
 IP address and the video's ID. Preview content is not part of Buzz's messages or search, and nothing
 is sent anywhere else.
 

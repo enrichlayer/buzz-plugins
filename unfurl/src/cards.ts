@@ -50,6 +50,7 @@ function reducedMotion(): boolean {
 
 /** The X post card and the YouTube video card, drawing with `react` from what `runtime` and `videos` hold. */
 export function createCards(react: CardReact, runtime: Runtime, videos: Videos, ui: ButtonUi | null, SmallCard: SmallCardUi | null = null): {
+  useHeldImage(src: string | undefined): string | undefined;
   PostCard: React.FC<PostCardProps>;
   VideoCard: React.FC<VideoCardProps>;
 } {
@@ -326,5 +327,5 @@ export function createCards(react: CardReact, runtime: Runtime, videos: Videos, 
     return size ? card : withClose(close, false, card);
   }
 
-  return { PostCard, VideoCard };
+  return { PostCard, VideoCard, useHeldImage };
 }

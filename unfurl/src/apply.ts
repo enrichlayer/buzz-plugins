@@ -3,9 +3,10 @@ import { IMAGE_CACHE_NAME } from "./constants";
 import { createCards, type CardClose } from "./cards";
 import { createHiddenCards } from "./hidden";
 import {
-  buttonUi, smallCardUi, hasLinkRenderers, linkPreviews, navigationService, relayService, settingsCardsService, switchUi,
+  buttonUi, smallCardUi, readsPages, hasLinkRenderers, linkPreviews, navigationService, relayService, settingsCardsService, switchUi,
 } from "./host";
 import { openImageCache } from "./image-cache";
+import { productVariant, readProduct, type Product } from "./product";
 import { createRuntime } from "./runtime";
 import { createPostStore } from "./store";
 import { localStorageOrUndefined } from "./standard/storage";
@@ -56,7 +57,8 @@ export function apply(ctx: Context): void {
   }
 
   const videos = createVideos(() => ctx.host);
-  const { PostCard, VideoCard } = createCards({ createElement, useEffect, useRef, useState }, runtime, videos, buttonUi(ctx), smallCardUi(ctx));
+  const SmallCard = smallCardUi(ctx);
+  const { PostCard, VideoCard, useHeldImage } = createCards({ createElement, useEffect, useRef, useState }, runtime, videos, buttonUi(ctx), SmallCard);
   const h = createElement;
 
   const windowEvents = typeof globalThis.window?.addEventListener === "function" ? globalThis.window : null;
@@ -134,6 +136,38 @@ export function apply(ctx: Context): void {
       return id && !quietHere && !isHidden ? h(VideoCard, { key: id, id, url, open, close, size, dismiss }) : null;
     },
   });
+
+  // Older hosts keep their own web card. A variant never changes the link Buzz opens or dismisses.
+  if (SmallCard && readsPages(ctx.host)) {
+    const reader = ctx.host;
+    const ProductCard = ({ url, open, dismiss }: { url: string; open: () => boolean; dismiss: (() => Promise<void>) | undefined }) => {
+      const [product, setProduct] = useState<Product>();
+      const image = useHeldImage(product?.image);
+      useEffect(() => {
+        let active = true;
+        const variant = productVariant(url);
+        if (variant) void readProduct(reader, variant).then(value => { if (active) setProduct(value); });
+        return () => { active = false; };
+      }, [url]);
+      return h(SmallCard, {
+        url, open, dismiss, loading: !product, image, title: product?.title,
+        caption: new URL(url).hostname.replace(/^www\./, ""),
+      });
+    };
+    linkPreviews(ctx).registerLinkPreview({
+      id: "product-variant",
+      title: "Product variants",
+      order: 90,
+      matches: url => productVariant(url) !== null,
+      rail: true,
+      sizes: () => ({ small: true, prefer: "small" }),
+      component({ url, open, messageId, dismiss }) {
+        const quietHere = useQuiet();
+        const { isHidden } = useClose(url, messageId, dismiss);
+        return quietHere || isHidden ? null : h(ProductCard, { key: url, url, open: () => open?.() === true, dismiss });
+      },
+    });
+  }
 
   // A Linear issue link gets no card. Linear answers a page read with its sign-in page, so Buzz's web page card
   // (bundled Link previews, order 100) shows only the site ("Linear", linear.app) under a link that already reads as
