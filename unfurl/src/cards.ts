@@ -6,6 +6,7 @@ import type { ButtonUi, SmallCardUi } from "./host";
 import type { Runtime } from "./runtime";
 import type { MediaItem } from "./types";
 import { videoThumbnail, type Videos } from "./youtube";
+import type { BrokerClient } from "./broker";
 
 /** The parts of the host's React the cards use (ctx.react). */
 export type CardReact = Pick<typeof React, "createElement" | "useEffect" | "useRef" | "useState">;
@@ -23,6 +24,12 @@ export type PostCardProps = LinkPreviewProps & {
 /** A YouTube video's card: the video's ID, the link it was written as, and the rail slot Buzz gave it, if any. */
 export type VideoCardProps = LinkPreviewProps & {
   id: string;
+  close?: CardClose | undefined;
+  size?: "small" | "large" | undefined;
+  dismiss?: (() => Promise<void>) | undefined;
+};
+/** A broker-resolved authenticated link card (generic helper-backed preview). */
+export type BrokerCardProps = LinkPreviewProps & {
   close?: CardClose | undefined;
   size?: "small" | "large" | undefined;
   dismiss?: (() => Promise<void>) | undefined;
@@ -49,9 +56,10 @@ function reducedMotion(): boolean {
 }
 
 /** The X post card and the YouTube video card, drawing with `react` from what `runtime` and `videos` hold. */
-export function createCards(react: CardReact, runtime: Runtime, videos: Videos, ui: ButtonUi | null, SmallCard: SmallCardUi | null = null): {
+export function createCards(react: CardReact, runtime: Runtime, videos: Videos, ui: ButtonUi | null, SmallCard: SmallCardUi | null = null, broker: BrokerClient | null = null): {
   PostCard: React.FC<PostCardProps>;
   VideoCard: React.FC<VideoCardProps>;
+  BrokerCard: React.FC<BrokerCardProps>;
 } {
   const { createElement: h, useEffect, useRef, useState } = react;
   const { imageCache, held, readPost, refreshPost, holdImage } = runtime;
@@ -82,6 +90,8 @@ export function createCards(react: CardReact, runtime: Runtime, videos: Videos, 
   const xMark = () => h("span", { "aria-hidden": "true", className: "el-unfurl-small-mark" }, "𝕏");
   const playMark = () => h("svg", { viewBox: "0 0 16 16", width: "20", height: "20", "aria-hidden": "true", fill: "currentColor" },
     h("path", { d: "M4 2.5v11l9.5-5.5z" }));
+  const lockMark = () => h("svg", { viewBox: "0 0 16 16", width: "16", height: "16", "aria-hidden": "true", fill: "currentColor" },
+    h("path", { d: "M5 7V5a3 3 0 1 1 6 0v2h1a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h1zm1.5 0h3V5a1.5 1.5 0 0 0-3 0v2z" }));
 
   /** A box whose size is known before the bytes arrive; the image fades in over it. */
   function MediaFrame({ item, ratio, span, onFail }: MediaFrameProps) {
@@ -326,5 +336,46 @@ export function createCards(react: CardReact, runtime: Runtime, videos: Videos, 
     return size ? card : withClose(close, false, card);
   }
 
-  return { PostCard, VideoCard };
+  function BrokerCard({ url, open, close, size, dismiss }: BrokerCardProps) {
+    const [resolved, setResolved] = useState(() => broker?.read(url));
+    useEffect(() => {
+      if (!broker) return undefined;
+      let active = true;
+      broker.load(url).then(next => { if (active) setResolved(next); });
+      return () => { active = false; };
+    }, [url]);
+    if (resolved === null) return null;
+    let hostLabel = "Link";
+    try { hostLabel = new URL(url).hostname; } catch {}
+    const caption = resolved
+      ? [resolved.provider, resolved.badge, resolved.subtitle].filter(Boolean).join(" · ") || hostLabel
+      : hostLabel;
+    if (size === "small" && SmallCard) {
+      return h(SmallCard, {
+        url: resolved?.url ?? url,
+        open: () => open?.() === true,
+        loading: resolved === undefined,
+        dismiss,
+        icon: lockMark(),
+        title: resolved?.title ?? hostLabel,
+        caption,
+      });
+    }
+    const card = h("a", {
+      href: resolved?.url ?? url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      className: "el-unfurl-card",
+      "data-rail": size ? "" : undefined,
+      "data-state": resolved ? "ready" : "loading",
+      "aria-busy": resolved ? undefined : "true",
+      onClick: openThroughHost(open),
+      title: resolved ? `Open on ${resolved.provider ?? hostLabel}` : `Loading preview for ${hostLabel}`,
+    },
+    h("span", { className: "el-unfurl-author", dir: "auto" }, resolved?.title ?? hostLabel),
+    resolved?.subtitle && h("span", { className: "el-unfurl-text", dir: "auto" }, caption));
+    return size ? card : withClose(close, false, card);
+  }
+
+  return { PostCard, VideoCard, BrokerCard };
 }
