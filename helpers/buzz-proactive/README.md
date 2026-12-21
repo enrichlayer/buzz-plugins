@@ -26,3 +26,9 @@ Install both `personal.mjs` and `owner-followup.mjs` beside the service and appl
 Set the launchd service's `BUZZ_PERSONAL_CHANNELS` environment variable to a comma-separated list of channel IDs after the hosted listener is verified for those channels. The value `*` makes the entire laptop personal-only, including private channels. An unset variable keeps the earlier behavior during migration. Changing this variable never grants the hosted listener access to a channel.
 
 A direct mention opens a personal turn. A thread the laptop has answered stays in its existing spoken history. Replies addressed elsewhere, including direct replies to Factory, stay out of local inference. The hosted side must also defer on personal mentions and personal threads. Test with the laptop service stopped and verify the author and parent of the hosted answer before switching ownership.
+
+## Rotating the laptop identity
+
+Before the first restart of a patched legacy service, verify the new public key, relay and assigned memberships independently. Set the launchd environment variable `BUZZ_LAPTOP_PUBKEY` to the verified public key. Use `BUZZ_PERSONAL_CHANNELS=*` for a personal listener. Back up the plist and service, then run `node upgrade-listener.mjs "$target/service.mjs" > "$target/service.next.mjs"` once. Review the diff locally and check syntax before replacing the service. Reload the plist with launchctl bootout and bootstrap. Later rotations only require changing the public pin and reloading the plist.
+
+The upgraded service lists joined channels only and checks the roster before processing. It never joins a stream. Compare the cycle and fresh per-channel health files with the verified roster after restart. Keep prior conversation state for any later authorized re-enrollment. Never restore a retired signing identity to recover coverage.
