@@ -1,3 +1,14 @@
+import { personalPass } from "./personal.mjs";
+
+export function followupPrompt(prompt) {
+  return {
+    ...prompt,
+    version: prompt.version + "-personal1",
+    triage: prompt.triage + "\nThis message is addressed to you or continues a conversation you follow. Resolve pronouns from the thread. Questions about whether work is tracked or issues exist are factual lookups, including proposed automation.",
+    research: prompt.research + "\nFor existing work, use linear_search with short topic keywords from the thread. Distinguish related documentation and individual cases from implementation work. Use linear_read to verify likely matches. State gaps as limited search results (I did not find ...). Never say nothing tracks it or no issue exists. When the question says this or that, state the scope conditionally (If you mean ...) and cover each relevant part of the previous answer separately. Avoid inferring the intended scope as a fact.",
+  };
+}
+
 // The laptop's owner can continue a conversation by replying to our own answer.
 // Keep the normal one-answer limit for every other participant and branch.
 export async function ownerFollowup(options, owner, run) {
@@ -18,12 +29,7 @@ export async function ownerFollowup(options, owner, run) {
 		return run({
 			...options,
 			only: new Set([m.id]),
-			prompt: {
-				...options.prompt,
-				version: options.prompt.version + "-owner3",
-				triage: options.prompt.triage + "\nThis is a direct follow-up to your answer. Resolve pronouns from the thread. Questions about whether work is tracked or issues exist are factual lookups, including proposed automation.",
-				research: options.prompt.research + "\nFor existing work, use linear_search with short topic keywords from the thread. Distinguish related documentation and individual cases from implementation work. Use linear_read to verify likely matches. State gaps as limited search results (I did not find ...). Never say nothing tracks it or no issue exists. When the question says this or that, state the scope conditionally (If you mean ...) and cover each relevant part of the previous answer separately. Avoid inferring the intended scope as a fact.",
-			},
+			prompt: followupPrompt(options.prompt),
 			state: { ...state, spoken: state.spoken.filter(id => id !== root) },
 			saveState: next => options.saveState({ ...next, spoken: state.spoken }),
 		});
@@ -37,4 +43,12 @@ export async function ownerFollowup(options, owner, run) {
 		return batch;
 	};
 	return run({ ...options, transport: reader });
+}
+
+// Install this adapter before enabling any channel. Only opted-in channels change.
+export function listenerPass(options, owner, factory, channels, run) {
+  if (channels === "*" || channels?.split(",").includes(options.channel)) {
+    return personalPass({ ...options, prompt: followupPrompt(options.prompt) }, factory, run);
+  }
+  return ownerFollowup(options, owner, run);
 }

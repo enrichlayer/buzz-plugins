@@ -6,15 +6,23 @@ This helper runs inside the DEV-17844 launchd service. EL Hub does not install i
 
 ## Install on an existing listener
 
-From this directory, run the following for an unmodified service. Stop if the patch does not apply and compare the installed adapter with the patch. For upgrades where the service already calls ownerFollowup, copy only the module and restart after any active turn completes.
+From this directory, run the following for an unmodified service. Stop if the patch does not apply and compare the installed adapter with the patch. For upgrades where the service already calls listenerPass, copy both modules and restart after any active turn completes.
 
 ```sh
 target="$HOME/.local/state/buzz-proactive"
 patch -C -d "$target" -p1 < service.patch &&
-  install -m 600 owner-followup.mjs "$target/owner-followup.mjs" &&
+  install -m 600 owner-followup.mjs personal.mjs "$target/" &&
   patch -d "$target" -p1 < service.patch &&
   node --check "$target/service.mjs" &&
   launchctl kickstart -k "gui/$(id -u)/co.verticalint.buzz-proactive"
 ```
 
 Run `npm test -- helpers/buzz-proactive` in the repository root. For live verification, use an authorized direct reply and check the relay for one answer by the expected agent with both the original root and the exact parent. A local receipt alone cannot prove delivery.
+
+## Hand a channel over to Factory
+
+Install both `personal.mjs` and `owner-followup.mjs` beside the service and apply the current `service.patch` to the original adapter. On an earlier installation reverse the prior patch first. Check the service diff before restarting.
+
+Set the launchd service's `BUZZ_PERSONAL_CHANNELS` environment variable to a comma-separated list of channel IDs after the hosted listener is verified for those channels. The value `*` makes the entire laptop personal-only, including private channels. An unset variable keeps the earlier behavior during migration. Changing this variable never grants the hosted listener access to a channel.
+
+A direct mention opens a personal turn. A thread the laptop has answered stays in its existing spoken history. Replies addressed elsewhere, including direct replies to Factory, stay out of local inference. The hosted side must also defer on personal mentions and personal threads. Test with the laptop service stopped and verify the author and parent of the hosted answer before switching ownership.
