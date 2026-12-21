@@ -1755,13 +1755,34 @@ function productVariant(link) {
 async function readProduct(host, url, limited) {
 	for (const target of [url.origin + url.pathname + url.search, url.origin + url.pathname]) try {
 		const page = await host.readPage(target, { timeoutMs: 1e4 });
-		if (page.status === 429) limited();
+		if (page.status === 429) {
+			limited();
+			return teamPreview(host, url);
+		}
 		if (page.status >= 300 && page.status < 500 && page.status !== 404) break;
 		if (page.status !== 200) continue;
 		const title = page.preview?.title?.trim();
 		if (title) return {
 			title,
 			image: publicUrl(page.preview?.image)?.href
+		};
+	} catch {}
+	return productLabel(url);
+}
+/** Only a public Kodak product handle and numeric variant go to the team Worker. Like YouTube,
+* this uses Buzz's cookie-free public page reader. Never forward a fragment or arbitrary URL. */
+async function teamPreview(host, url) {
+	if (url.hostname !== "www.kodak.retopro.co") return productLabel(url);
+	const pageUrl = new URL(url.origin);
+	pageUrl.hostname = "buzz-product-preview.verticalint-cloudflare.workers.dev";
+	pageUrl.pathname = "/v1/kodak/" + url.pathname.split("/")[2] + "/" + url.searchParams.get("variant");
+	try {
+		const page = await host.readPage(pageUrl.href, { timeoutMs: 1e4 });
+		const title = page.preview?.title?.trim();
+		const image = publicUrl(page.preview?.image);
+		if (page.status === 200 && title && image?.origin === url.origin && image.pathname.startsWith("/cdn/shop/")) return {
+			title,
+			image: image.href
 		};
 	} catch {}
 	return productLabel(url);
@@ -1780,10 +1801,9 @@ function createProducts(host) {
 		if (running) return running;
 		const now = Date.now();
 		for (const [origin, until] of limitedUntil) if (until <= now) limitedUntil.delete(origin);
-		if (limitedUntil.has(url.origin)) return Promise.resolve(productLabel(url));
-		const request = readProduct(host, url, () => {
+		const request = (limitedUntil.has(url.origin) ? teamPreview(host, url) : readProduct(host, url, () => {
 			limitedUntil.set(url.origin, Date.now() + 6e4);
-		}).finally(() => pending.delete(key));
+		})).finally(() => pending.delete(key));
 		pending.set(key, request);
 		return request;
 	};

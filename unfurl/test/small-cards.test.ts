@@ -107,6 +107,7 @@ test("a variant with a title needs one read, missing metadata still leaves a rea
 });
 
 test("a rate-limited product leaves the store alone for a minute across channel and thread views", async t => {
+  const variant = "https://store.example.com/products/camera?variant=123";
   t.mock.timers.enable({ apis: ["Date"], now: 1000 });
   let reads = 0;
   const { render } = harness(t, {
@@ -128,4 +129,39 @@ test("simultaneous product cards share one page read", async t => {
   await renderTwice(variant);
   assert.equal(reads, 1);
   assert.equal(document.querySelectorAll("a[data-small]").length, 2);
+});
+
+test("Kodak 429 uses only the public handle and variant and keeps the original link in both views", async t => {
+  const reads: string[] = [];
+  const service = "https://buzz-product-preview.verticalint-cloudflare.workers.dev/v1/kodak/kodak-charmera-br-keychain-digital-camera-blind-box/51040726515876";
+  const image = "https://www.kodak.retopro.co/cdn/shop/files/photo.jpg";
+  const { render, drawn } = harness(t, {
+    async readPage(url: string) {
+      reads.push(url);
+      if (url === variant) return { status: 429 };
+      return { status: 200, preview: { title: "KODAK CHARMERA", image } };
+    },
+  });
+  for (const hash of ["#one", "#two"]) {
+    await render("product-variant", { url: variant + hash, size: "small" });
+    assert.equal(present(drawn.at(-1)).title, "KODAK CHARMERA");
+    assert.equal(present(drawn.at(-1)).url, variant + hash);
+  }
+  assert.deepEqual(reads, [variant, service, service]);
+});
+
+test("a failed team read or foreign image keeps the local product label", async t => {
+  let reads = 0;
+  const { render, drawn } = harness(t, {
+    async readPage() {
+      if (++reads === 1) return { status: 429 };
+      if (reads === 2) throw new Error("unavailable");
+      return { status: 200, preview: { title: "Other", image: "https://example.com/cdn/shop/image.jpg" } };
+    },
+  });
+  for (const hash of ["#one", "#two"]) {
+    await render("product-variant", { url: variant + hash, size: "small" });
+    assert.equal(present(drawn.at(-1)).title, "kodak charmera keychain digital camera blind box");
+  }
+  assert.equal(reads, 3);
 });

@@ -14,7 +14,8 @@ music.youtube.com page, and the thumbnail from i.ytimg.com. The video plays on Y
 On Buzz 1.0.16 and later, a store link like `/products/camera?variant=123` gets a small product card.
 If the variant page times out, is missing or has no title, el-unfurl tries the product page without the variant.
 The channel and thread share a pending read. If the store rate limits a request, previews pause reads from that store for one minute.
-The link still opens the selected variant. If neither read works, the card uses the product name from the address.
+For rate-limited Kodak links, the team preview service supplies the title and thumbnail address.
+The link still opens the selected variant. If no read works, the card uses the product name from the address.
 
 Every other public link's card is Buzz's own: its bundled **Link previews** plugin draws web pages, at a fixed size.
 
@@ -91,7 +92,11 @@ It also uses Buzz's own switch from its optional `ui` service, where Buzz has it
 ## What it stores and shares
 
 When Buzz displays a post link, this device asks X for the post by its ID; X sees your IP address and the requested
-IDs. For a product link, the store and image provider see your IP address and the requested addresses. For a YouTube link, Buzz fetches the video's title and thumbnail from YouTube, without cookies; YouTube sees your
+IDs. For a product link, the store and image provider see your IP address and the requested addresses.
+When www.kodak.retopro.co rate limits a product read, the [team service](../helpers/product-preview/README.md)
+receives your IP address, the product handle and variant number. It caches public preview metadata for up to one hour.
+It receives no message text, channel, account identifier or fragment. Other stores use direct reads only.
+For a YouTube link, Buzz fetches the video's title and thumbnail from YouTube, without cookies; YouTube sees your
 IP address and the video's ID. Preview content is not part of Buzz's messages or search, and nothing
 is sent anywhere else.
 

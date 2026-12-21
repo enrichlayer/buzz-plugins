@@ -15,7 +15,10 @@ async function readProduct(host: PageReader, url: URL, limited: () => void): Pro
   for (const target of [url.origin + url.pathname + url.search, url.origin + url.pathname]) {
     try {
       const page = await host.readPage(target, { timeoutMs: 10_000 });
-      if (page.status === 429) limited();
+      if (page.status === 429) {
+        limited();
+        return teamPreview(host, url);
+      }
       if (page.status >= 300 && page.status < 500 && page.status !== 404) break;
       if (page.status !== 200) continue;
       const title = page.preview?.title?.trim();
@@ -23,6 +26,26 @@ async function readProduct(host: PageReader, url: URL, limited: () => void): Pro
     } catch {
       // A failed read must still leave a useful name in the card.
     }
+  }
+  return productLabel(url);
+}
+
+/** Only a public Kodak product handle and numeric variant go to the team Worker. Like YouTube,
+ * this uses Buzz's cookie-free public page reader. Never forward a fragment or arbitrary URL. */
+async function teamPreview(host: PageReader, url: URL): Promise<Product> {
+  if (url.hostname !== "www.kodak.retopro.co") return productLabel(url);
+  const pageUrl = new URL(url.origin);
+  pageUrl.hostname = "buzz-product-preview.verticalint-cloudflare.workers.dev";
+  pageUrl.pathname = "/v1/kodak/" + url.pathname.split("/")[2] + "/" + url.searchParams.get("variant");
+  try {
+    const page = await host.readPage(pageUrl.href, { timeoutMs: 10_000 });
+    const title = page.preview?.title?.trim();
+    const image = publicUrl(page.preview?.image);
+    if (page.status === 200 && title && image?.origin === url.origin && image.pathname.startsWith("/cdn/shop/")) {
+      return { title, image: image.href };
+    }
+  } catch {
+    // Keep the original link usable while the service is unavailable.
   }
   return productLabel(url);
 }
@@ -44,10 +67,10 @@ export function createProducts(host: PageReader) {
     for (const [origin, until] of limitedUntil) {
       if (until <= now) limitedUntil.delete(origin);
     }
-    if (limitedUntil.has(url.origin)) return Promise.resolve(productLabel(url));
-    const request = readProduct(host, url, () => {
+    const read = limitedUntil.has(url.origin) ? teamPreview(host, url) : readProduct(host, url, () => {
       limitedUntil.set(url.origin, Date.now() + 60_000);
-    }).finally(() => pending.delete(key));
+    });
+    const request = read.finally(() => pending.delete(key));
     pending.set(key, request);
     return request;
   };
