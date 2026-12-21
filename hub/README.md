@@ -16,6 +16,21 @@ writes a setup report you can share, and lets you browse the community's open ch
    reports are switched off for now, so it shows only the reports already posted.
 5. Readiness, Share a setup report and Diagnostics are below. Browse channels is at the bottom of the page.
 
+### How agents find the team standard
+
+EL Hub gives existing and new Buzz agents a short instruction to use `hub_get_agent_standard` in the Vertical Int
+community. It reads the current signed team note as the agent on demand. The calling agent must be in that
+community even if the operator has switched to another one. The tool checks the author, slug and signature.
+It leaves saved prompts, identities, listeners and channel memberships untouched.
+
+On hosts without plugin tools, read the same note in the team community with
+
+```sh
+buzz notes get --naddr 30023:a0a19f5868ed538b69156e3748570e792bd4a45353e425318144965bb218f431:buzz-agent-standard --relay verticalint.communities.buzz.xyz
+```
+
+### Plugin updates
+
 On macOS, EL Hub updates team plugins without a review, to the versions in the team's signed update policy. Check for
 updates runs that now; otherwise it runs 15 seconds after EL Hub starts and checks again every 5 minutes. While a team
 plugin is missing, EL Hub sends a reminder notification at most once every 20 hours.
@@ -39,6 +54,8 @@ promoted to Stable).
 Services in `inject`:
 
 - `react`: draws the pages.
+- `agents`: adds `hub_get_agent_standard` and a short instruction for agent turns. It also provides the existing
+  `hub_get_team_status` tool for checking who on the team is set up.
 - `pages`: registers the EL Hub page (with a badge counting what needs doing) and the Browse channels page.
 - `host`: runs the command and the process above, and the policy and buzzodz downloads.
 
@@ -50,7 +67,6 @@ EL Hub also reads these services when Buzz has them, so an older Buzz can still 
 - `navigation`: opens Buzz's settings, other plugins' pages and channels.
 - `notifications`: the reminder and update notifications.
 - `ui`: Buzz's action menu on each installed plugin's row.
-- `agents`: the `hub_get_team_status` tool, which tells a Buzz agent who on the team is set up.
 
 ## What it stores and shares
 

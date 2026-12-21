@@ -1,6 +1,7 @@
 // apply: starts EL Hub's parts in order (page state, silent updates, reminders, the team status reporter), then
-// registers its agent tool and its two pages.
+// registers its agent tools and its two pages.
 import type { Context, Page } from "@buzz/author";
+import { registerAgentStandard } from "./agent-standard";
 import { createBuzzServices } from "./buzz-services";
 import { CHANNELS_PAGE_ID, PAGE_ICON, PAGE_ID } from "./catalog";
 import { createChannelsPage } from "./channels-page";
@@ -17,7 +18,7 @@ import { createUpdateRequests } from "./update-requests";
 /** Writes this plugin's version announcement; defined by the version block the build puts first (scripts/plugin-build-config.mjs). */
 declare function announceVersion(): void;
 
-export const inject = ["react", "pages", "host"];
+export const inject = ["react", "pages", "host", "agents"];
 
 export function apply(ctx: Context) {
   announceVersion(); // first, so EL Hub sees this version even if activation fails later
@@ -47,6 +48,8 @@ export function apply(ctx: Context) {
     // placement "dock" is newer than the vendored SDK's Page; a host that rejects a field throws and the next attempt runs.
     try { ctx.pages.register(attempts[i] as Page); break; } catch (e) { if (i === attempts.length - 1) throw e; }
   }
+  // Keep the pages and updater usable even if this Buzz cannot register agent tools.
+  try { registerAgentStandard(ctx.agents); } catch {}
   // A second page; a host that rejects it still has the main page.
   try { ctx.pages.register({ id: CHANNELS_PAGE_ID, title: "Browse channels", component: ChannelsPage }); } catch {}
 }
