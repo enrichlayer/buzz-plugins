@@ -845,7 +845,7 @@ async function runHelperJson(host, args) {
 	}
 }
 /** In-memory broker client: discovers configured host patterns once and caches fetched cards per session. */
-function createBrokerClient(getHost) {
+function createBrokerClient(getHost, now = Date.now) {
 	let hostPatterns = [];
 	const cache = /* @__PURE__ */ new Map();
 	const inflight = /* @__PURE__ */ new Map();
@@ -858,10 +858,13 @@ function createBrokerClient(getHost) {
 		return matchesBrokerHost(url, hostPatterns);
 	}
 	function read(url) {
-		return cache.get(url);
+		const entry = cache.get(url);
+		if (!entry || now() >= entry.expires) return void 0;
+		return entry.card;
 	}
 	function load(url) {
-		if (cache.has(url)) return Promise.resolve(cache.get(url) ?? null);
+		const cached = read(url);
+		if (cached) return Promise.resolve(cached);
 		const existing = inflight.get(url);
 		if (existing) return existing;
 		const pending = (async () => {
@@ -879,7 +882,10 @@ function createBrokerClient(getHost) {
 				url: validUrl.href
 			};
 			if (cache.size >= 128) cache.clear();
-			cache.set(url, card);
+			cache.set(url, {
+				card,
+				expires: card.badge ? now() + 6e4 : Infinity
+			});
 			return card;
 		})().finally(() => {
 			inflight.delete(url);

@@ -76,3 +76,28 @@ test("failed broker reads are retried on remount and oversized output is rejecte
   assert.equal(await client.load(url), null);
   assert.equal((await client.load(url))?.title, "Preview");
 });
+
+test("status cards refresh on remount after one minute, including fallback to live transitions", async () => {
+  let now = 0;
+  const replies = [
+    { title: "Issue", badge: "Preview status unavailable" },
+    { title: "Preview not running", badge: "Down" },
+    { title: "Live page", badge: "Up" },
+  ];
+  const client = createBrokerClient(() => ({
+    async spawn(_id: string, { onStdout }: { onStdout(data: string): void }) {
+      return fakeProcess(onStdout, JSON.stringify({ card: replies.shift() }));
+    },
+  }), () => now);
+  const url = "https://preview.example.org/page";
+  assert.equal((await client.load(url))?.title, "Issue");
+  now = 59_999;
+  assert.equal((await client.load(url))?.title, "Issue");
+  now++;
+  assert.equal(client.read(url), undefined);
+  assert.equal((await client.load(url))?.badge, "Down");
+  now += 60_000;
+  const [first, second] = await Promise.all([client.load(url), client.load(url)]);
+  assert.equal(first?.title, "Live page");
+  assert.equal(first, second);
+});

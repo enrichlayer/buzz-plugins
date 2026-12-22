@@ -99,9 +99,9 @@ export interface BrokerClient {
 }
 
 /** In-memory broker client: discovers configured host patterns once and caches fetched cards per session. */
-export function createBrokerClient(getHost: () => unknown): BrokerClient {
+export function createBrokerClient(getHost: () => unknown, now = Date.now): BrokerClient {
   let hostPatterns: string[] = [];
-  const cache = new Map<string, BrokerCard>();
+  const cache = new Map<string, { card: BrokerCard; expires: number }>();
   const inflight = new Map<string, Promise<BrokerCard | null>>();
 
   async function refreshHosts(): Promise<readonly string[]> {
@@ -116,11 +116,14 @@ export function createBrokerClient(getHost: () => unknown): BrokerClient {
   }
 
   function read(url: string): BrokerCard | null | undefined {
-    return cache.get(url);
+    const entry = cache.get(url);
+    if (!entry || now() >= entry.expires) return undefined;
+    return entry.card;
   }
 
   function load(url: string): Promise<BrokerCard | null> {
-    if (cache.has(url)) return Promise.resolve(cache.get(url) ?? null);
+    const cached = read(url);
+    if (cached) return Promise.resolve(cached);
     const existing = inflight.get(url);
     if (existing) return existing;
     const pending = (async () => {
@@ -142,7 +145,8 @@ export function createBrokerClient(getHost: () => unknown): BrokerClient {
         url: validUrl.href,
       };
       if (cache.size >= 128) cache.clear();
-      cache.set(url, card);
+      // A status badge can change while Buzz stays open. Recheck on remount, without background polling.
+      cache.set(url, { card, expires: card.badge ? now() + 60_000 : Infinity });
       return card;
     })().finally(() => {
       inflight.delete(url);
