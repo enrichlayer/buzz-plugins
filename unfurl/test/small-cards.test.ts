@@ -279,3 +279,32 @@ test("a local opt-in draws protected cards in drafts only for configured hosts",
   await render(renderer.id, { url, size: "small" });
   assert.equal(present(drawn.at(-1)).title, "Pricing experiment");
 });
+
+test("a shared preview refreshes on return after expiry and keeps the original page", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  let reads = 0;
+  const { render, drawn } = harness(t, {
+    async spawn(_id: string, { args, onStdout }: { args: string[]; onStdout(data: string): void }) {
+      onStdout(JSON.stringify(args[0] === "hosts"
+        ? { hostPatterns: ["*.wip.example.org"] }
+        : { card: { title: ++reads === 1 ? "Offline" : "Pricing", badge: reads === 1 ? "Down" : "Up",
+          provider: "Factory preview", url: "https://temporary.wip.example.org/" } }));
+      return { exited: Promise.resolve(0), async kill() {} };
+    },
+  });
+  await React.act(async () => {});
+  const url = "https://change.wip.example.org/team/web/change/codex%2Ffe-2088-pricing/marketing/pricing?competitors=open#plans";
+  await render("authenticated-broker", { url, size: "small", messageId: "sent" });
+  assert.equal(present(drawn.at(-1)).caption, "Live preview · Down · FE-2088");
+  Object.defineProperty(document, "visibilityState", { value: "visible" });
+  const focus = () => React.act(async () => { window.dispatchEvent(new window.Event("focus")); });
+  await focus();
+  assert.equal(reads, 1);
+  t.mock.timers.tick(60_001);
+  await focus();
+  assert.equal(reads, 2);
+  const card = present(drawn.at(-1));
+  assert.equal(card.title, "Pricing");
+  assert.equal(card.caption, "Live preview · Up · FE-2088");
+  assert.equal(card.url, url);
+});

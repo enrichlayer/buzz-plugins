@@ -884,6 +884,16 @@ function createBrokerClient(getHost, now = Date.now) {
 				badge: cleanText(rawCard.badge, 64) || void 0,
 				url: validUrl.href
 			};
+			if (card.provider === "Factory preview") {
+				const original = publicUrl(url);
+				const bookmark = original?.pathname.match(/^\/(?:[^/]+\/){2,}?change\/([^/]+)\/[^/]+(?:\/|$)/)?.[1];
+				if (original && bookmark) {
+					card.url = original.href;
+					card.provider = "Live preview";
+					const issue = bookmark.match(/(?:^|-|%2f)([a-z]{2,10}-[1-9]\d{0,6})(?=$|-|%2f)/i)?.[1];
+					if (issue) card.subtitle = issue.toUpperCase();
+				}
+			}
 			if (cache.size >= 128) cache.clear();
 			cache.set(url, {
 				card,
@@ -1878,11 +1888,25 @@ function createCards(react, runtime, videos, ui, SmallCard = null, broker = null
 		useEffect(() => {
 			if (!broker) return void 0;
 			let active = true;
-			broker.load(url).then((next) => {
-				if (active) setResolved(next);
-			});
+			const refresh = () => {
+				broker.load(url).then((next) => {
+					if (active) setResolved(next);
+				});
+			};
+			const onReturn = () => {
+				if (document.visibilityState !== "hidden" && broker.read(url) === void 0) refresh();
+			};
+			refresh();
+			if (typeof window !== "undefined") {
+				window.addEventListener("focus", onReturn);
+				document.addEventListener("visibilitychange", onReturn);
+			}
 			return () => {
 				active = false;
+				if (typeof window !== "undefined") {
+					window.removeEventListener("focus", onReturn);
+					document.removeEventListener("visibilitychange", onReturn);
+				}
 			};
 		}, [url]);
 		if (resolved === null) return null;
@@ -1917,7 +1941,7 @@ function createCards(react, runtime, videos, ui, SmallCard = null, broker = null
 		}, h("span", {
 			className: "el-unfurl-author",
 			dir: "auto"
-		}, resolved?.title ?? hostLabel), resolved?.subtitle && h("span", {
+		}, resolved?.title ?? hostLabel), resolved && (resolved.subtitle || resolved.badge) && h("span", {
 			className: "el-unfurl-text",
 			dir: "auto"
 		}, caption));

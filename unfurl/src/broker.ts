@@ -148,8 +148,19 @@ export function createBrokerClient(getHost: () => unknown, now = Date.now): Brok
         badge: cleanText(rawCard.badge, 64) || undefined,
         url: validUrl.href,
       };
+      // Keep the shared link even when the broker returned the current workspace.
+      if (card.provider === "Factory preview") {
+        const original = publicUrl(url);
+        const bookmark = original?.pathname.match(/^\/(?:[^/]+\/){2,}?change\/([^/]+)\/[^/]+(?:\/|$)/)?.[1];
+        if (original && bookmark) {
+          card.url = original.href;
+          card.provider = "Live preview";
+          const issue = bookmark.match(/(?:^|-|%2f)([a-z]{2,10}-[1-9]\d{0,6})(?=$|-|%2f)/i)?.[1];
+          if (issue) card.subtitle = issue.toUpperCase();
+        }
+      }
       if (cache.size >= 128) cache.clear();
-      // A status badge can change while Buzz stays open. Recheck on remount, without background polling.
+      // A status badge can change while Buzz stays open. Recheck on remount or return, without background polling.
       cache.set(url, { card, expires: card.badge ? now() + 60_000 : Infinity });
       return card;
     })().finally(() => {

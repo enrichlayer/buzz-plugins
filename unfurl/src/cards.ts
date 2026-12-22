@@ -342,8 +342,24 @@ export function createCards(react: CardReact, runtime: Runtime, videos: Videos, 
     useEffect(() => {
       if (!broker) return undefined;
       let active = true;
-      broker.load(url).then(next => { if (active) setResolved(next); });
-      return () => { active = false; };
+      const refresh = () => {
+        broker.load(url).then(next => { if (active) setResolved(next); });
+      };
+      const onReturn = () => {
+        if (document.visibilityState !== "hidden" && broker.read(url) === undefined) refresh();
+      };
+      refresh();
+      if (typeof window !== "undefined") {
+        window.addEventListener("focus", onReturn);
+        document.addEventListener("visibilitychange", onReturn);
+      }
+      return () => {
+        active = false;
+        if (typeof window !== "undefined") {
+          window.removeEventListener("focus", onReturn);
+          document.removeEventListener("visibilitychange", onReturn);
+        }
+      };
     }, [url]);
     if (resolved === null) return null;
     let hostLabel = "Link";
@@ -374,7 +390,7 @@ export function createCards(react: CardReact, runtime: Runtime, videos: Videos, 
       title: resolved ? `Open on ${resolved.provider ?? hostLabel}` : `Loading preview for ${hostLabel}`,
     },
     h("span", { className: "el-unfurl-author", dir: "auto" }, resolved?.title ?? hostLabel),
-    resolved?.subtitle && h("span", { className: "el-unfurl-text", dir: "auto" }, caption));
+    resolved && (resolved.subtitle || resolved.badge) && h("span", { className: "el-unfurl-text", dir: "auto" }, caption));
     return size ? card : withClose(close, false, card);
   }
 
