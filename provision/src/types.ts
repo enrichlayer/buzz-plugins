@@ -5,6 +5,7 @@ export type TeamRole = Readonly<{
   role: string;
   name: string;
   harness?: string;
+  nickname?: string;
   /** Set when the role's agent is already known: it is then matched by key, never by name. */
   pubkey?: string;
 }>;
@@ -48,7 +49,7 @@ export type CommunitySnapshot = Readonly<{
 export type Target = Readonly<{ owner?: string; relay?: string; error?: string }>;
 
 /** A role's state in a report. */
-export type RowState = "present" | "missing" | "created" | "failed";
+export type RowState = "present" | "missing" | "created" | "failed" | "unavailable";
 
 /** One role in a provisioning report. */
 export type ProvisionRow = Readonly<{

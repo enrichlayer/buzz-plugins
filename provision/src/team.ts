@@ -21,7 +21,7 @@ import type {
  * plausible-but-wrong key mints a dead agent instead of failing.
  */
 export const TEAM_SPEC: readonly TeamRole[] = [
-  { role: "orchestrator", name: "Tools Orchestrator", harness: "claude-code" },
+  { role: "orchestrator", name: "Tools Assistant", harness: "claude-code" },
   { role: "engineering", name: "Tools Engineering", harness: "claude-code" },
   { role: "marketing", name: "Tools Marketing", harness: "claude-code" },
   { role: "sales", name: "Tools Sales", harness: "claude-code" },
@@ -49,6 +49,14 @@ export function resolveAgentType(
     keys.find((key) => key.split("/").includes(harness)) ??
     null
   );
+}
+
+// Reserve official prefixes for managed identities. Normalize
+// compatibility characters, leading decoration and invisible format controls.
+export function reservedName(name: string): boolean {
+  const value = String(name).normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+    .replace(/^[^\p{L}\p{N}]+/u, "");
+  return /^(?:factory|orchestrator)(?![\p{L}\p{N}])/iu.test(value) || /^tools\s+orchestrator$/iu.test(value.trim());
 }
 
 /** Agent names are compared without case or surrounding space. */
@@ -104,13 +112,16 @@ export function planProvisioning({
       (!owner || !agent.owner || agent.owner === owner) &&
       (!relay || !agent.relay || relayKey(agent.relay) === targetRelay),
   );
-  const byName = new Map(live.map((agent) => [normalizeName(agent.name), agent]));
+  const linked = new Set((spec ?? []).map(role => role.pubkey).filter(Boolean));
+  const byName = new Map(live.filter(agent => !agent.pubkey || !linked.has(agent.pubkey))
+    .map(agent => [normalizeName(agent.name), agent]));
   const ready: ReadyRole[] = [];
   const create: TeamRole[] = [];
   for (const role of spec ?? []) {
     const found = role.pubkey
       ? live.find((agent) => agent.pubkey === role.pubkey)
-      : byName.get(normalizeName(role.name));
+      : byName.get(normalizeName(role.name)) ??
+        (role.role === "orchestrator" ? byName.get("tools orchestrator") : undefined);
     if (found) {
       // A row whose stored type does not resolve renders as "Type unavailable"
       // and offers no Start, so the page reports it and can repair the key.

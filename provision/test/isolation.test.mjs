@@ -58,7 +58,7 @@ function useStore() {
   return calls;
 }
 
-/** Every read of localStorage and sessionStorage while fn runs: Provision reads neither. */
+/** Every read of localStorage and sessionStorage while fn runs: only Provision’s public role bindings may be read. */
 async function storageReads(fn) {
   const reads = [];
   const Storage = window.Storage.prototype;
@@ -110,8 +110,9 @@ const WORKS = {
   alerts: [],
 };
 
-test("with no other plugin installed and EL Hub missing, Provision checks and creates, and reads no storage", async () => {
+test("with no other plugin installed and EL Hub missing, Provision checks and creates, and reads only its owner-scoped role keys", async () => {
   window.sessionStorage.clear();
+  window.localStorage.clear();
   const calls = useStore();
   let result;
   const reads = await storageReads(async () => {
@@ -119,13 +120,16 @@ test("with no other plugin installed and EL Hub missing, Provision checks and cr
   });
   assert.deepEqual(result, WORKS);
   assert.deepEqual(calls, ["app_agent_list", "app_agent_list", "app_agent_create", "app_agent_create", "app_agent_create", "app_agent_create"]);
-  assert.deepEqual(reads, [], "no read of another plugin's storage (or its own)");
+  const ownKeys = ["orchestrator", "engineering", "marketing", "sales"].map(role =>
+    `enrichlayer.provision:role:v1:wss://community.example.invalid:${VIEWER}:${role}`);
+  assert.deepEqual(reads, [...ownKeys, ...ownKeys], "preview and apply read only their own four role bindings");
   // The record is still written for EL Hub to find when it is installed later in the session; nothing waits for it.
   assert.equal(JSON.parse(window.sessionStorage.getItem(READINESS_KEY)).summary, "All 4 roles checked");
 });
 
 test("EL Hub throwing from its readiness listener changes nothing on Provision's page", async () => {
   window.sessionStorage.clear();
+  window.localStorage.clear();
   reported.length = 0;
   useStore();
   const thrower = () => {
@@ -168,11 +172,13 @@ test("the page's stylesheet styles only Provision's page, never another plugin's
 });
 
 test("a refused readiness record (sessionStorage throwing) changes nothing on Provision's page and sends no event", async () => {
+  window.localStorage.clear();
   useStore();
   const Storage = window.Storage.prototype;
   const setItem = Storage.setItem;
-  Storage.setItem = function () {
-    throw new Error("storage refused");
+  Storage.setItem = function (key, value) {
+    if (this === window.sessionStorage) throw new Error("storage refused");
+    return setItem.call(this, key, value);
   };
   const events = [];
   const listener = (event) => events.push(event.type);
@@ -184,4 +190,18 @@ test("a refused readiness record (sessionStorage throwing) changes nothing on Pr
     window.removeEventListener("el-readiness-changed", listener);
   }
   assert.deepEqual(events, []);
+});
+
+test("if device bindings cannot be saved, creation stops before the first mint", async t => {
+  window.localStorage.clear();
+  const calls = useStore();
+  const proto = window.Storage.prototype;
+  const set = proto.setItem;
+  t.mock.method(proto, "setItem", function (key, value) {
+    if (this === window.localStorage) throw new Error("storage refused");
+    return set.call(this, key, value);
+  });
+  const result = await checkAndCreate();
+  assert.deepEqual(calls, ["app_agent_list"]);
+  assert.match(result.alerts.join(" "), /Enable local storage/);
 });
