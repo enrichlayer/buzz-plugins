@@ -29,6 +29,7 @@ export type CardProps = {
 
 /** A registered link preview or link renderer, as the tests capture it. */
 export type Renderer = {
+  drafts?: true;
   id: string;
   title: string;
   key?: string;

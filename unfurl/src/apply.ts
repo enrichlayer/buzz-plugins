@@ -150,6 +150,7 @@ export function apply(ctx: Context): void {
       id: "authenticated-broker",
       title: "Authenticated link previews",
       order: -5,
+      ...(broker.previewDrafts ? { drafts: true as const } : {}),
       matches: url => broker.matches(url),
       rail: true,
       sizes: () => ({ small: true, prefer: "small" }),

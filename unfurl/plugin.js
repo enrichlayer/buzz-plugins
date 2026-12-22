@@ -847,11 +847,14 @@ async function runHelperJson(host, args) {
 /** In-memory broker client: discovers configured host patterns once and caches fetched cards per session. */
 function createBrokerClient(getHost, now = Date.now) {
 	let hostPatterns = [];
+	let previewDrafts = false;
 	const cache = /* @__PURE__ */ new Map();
 	const inflight = /* @__PURE__ */ new Map();
 	async function refreshHosts() {
 		const parsed = await runHelperJson(getHost(), ["hosts"]);
-		hostPatterns = (isObject(parsed) && Array.isArray(parsed.hostPatterns) ? parsed.hostPatterns : []).map(normalizeHostPattern).filter((p) => p !== null);
+		const raw = isObject(parsed) && Array.isArray(parsed.hostPatterns) ? parsed.hostPatterns : [];
+		previewDrafts = isObject(parsed) && parsed.previewDrafts === true;
+		hostPatterns = raw.map(normalizeHostPattern).filter((p) => p !== null);
 		return hostPatterns;
 	}
 	function matches(url) {
@@ -897,7 +900,10 @@ function createBrokerClient(getHost, now = Date.now) {
 		matches,
 		read,
 		load,
-		refreshHosts
+		refreshHosts,
+		get previewDrafts() {
+			return previewDrafts;
+		}
 	};
 }
 // src/images.ts
@@ -2550,6 +2556,7 @@ function apply(ctx) {
 			id: "authenticated-broker",
 			title: "Authenticated link previews",
 			order: -5,
+			...broker.previewDrafts ? { drafts: true } : {},
 			matches: (url) => broker.matches(url),
 			rail: true,
 			sizes: () => ({

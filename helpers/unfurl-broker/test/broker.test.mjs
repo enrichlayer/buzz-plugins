@@ -383,3 +383,15 @@ test("WIP fallback looks up only the issue key on a server error and preserves t
   if (process.platform !== "win32") await withConfig(config, { mode: 0o644 }, async cfg => assert.equal(await unfurlViaBroker(url, cfg, options), null));
   assert.deepEqual(calls, [["FE-1234"]]);
 });
+
+test("drafts require an explicit boolean in a private configuration", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "el-unfurl-drafts-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const [name, value, mode, enabled] of [
+    ["default", undefined, 0o600, false], ["string", "true", 0o600, false], ["private", true, 0o600, true],
+  ]) {
+    const path = join(dir, name);
+    await writeFile(path, JSON.stringify({ brokers: [], previewDrafts: value }), { mode });
+    assert.equal((await loadBrokerConfig(path)).previewDrafts, enabled);
+  }
+});

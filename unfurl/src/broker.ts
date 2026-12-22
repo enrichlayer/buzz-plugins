@@ -88,6 +88,8 @@ async function runHelperJson(host: unknown, args: readonly string[]): Promise<un
 }
 
 export interface BrokerClient {
+  /** Only enabled explicitly in the owner-private helper configuration. */
+  readonly previewDrafts: boolean;
   /** Whether `url` matches one of the user's locally configured broker host patterns. */
   matches(url: string): boolean;
   /** Current cached result for `url`, or undefined while unrequested/pending. */
@@ -101,12 +103,14 @@ export interface BrokerClient {
 /** In-memory broker client: discovers configured host patterns once and caches fetched cards per session. */
 export function createBrokerClient(getHost: () => unknown, now = Date.now): BrokerClient {
   let hostPatterns: string[] = [];
+  let previewDrafts = false;
   const cache = new Map<string, { card: BrokerCard; expires: number }>();
   const inflight = new Map<string, Promise<BrokerCard | null>>();
 
   async function refreshHosts(): Promise<readonly string[]> {
     const parsed = await runHelperJson(getHost(), ["hosts"]);
     const raw = isObject(parsed) && Array.isArray(parsed.hostPatterns) ? parsed.hostPatterns : [];
+    previewDrafts = isObject(parsed) && parsed.previewDrafts === true;
     hostPatterns = raw.map(normalizeHostPattern).filter((p): p is string => p !== null);
     return hostPatterns;
   }
@@ -155,5 +159,5 @@ export function createBrokerClient(getHost: () => unknown, now = Date.now): Brok
     return pending;
   }
 
-  return { matches, read, load, refreshHosts };
+  return { matches, read, load, refreshHosts, get previewDrafts() { return previewDrafts; } };
 }

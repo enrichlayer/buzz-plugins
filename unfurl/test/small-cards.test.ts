@@ -255,7 +255,27 @@ test("discovery registers a protected card for an already open message without p
   await render("web-recovery", props);
   await React.act(async () => { release(); });
   assert.ok(present(renderers["authenticated-broker"]).matches(props.url));
+  assert.equal(renderers["authenticated-broker"]?.drafts, undefined);
   await render("authenticated-broker", props);
   assert.equal(present(drawn.at(-1)).title, "Team handbook");
   assert.equal(reads, 0);
+});
+
+test("a local opt-in draws protected cards in drafts only for configured hosts", async t => {
+  const { render, renderers, drawn } = harness(t, {
+    async spawn(_id: string, { args, onStdout }: { args: string[]; onStdout(data: string): void }) {
+      onStdout(JSON.stringify(args[0] === "hosts"
+        ? { hostPatterns: ["*.wip.example.org"], previewDrafts: true }
+        : { card: { title: "Pricing experiment", badge: "Up" } }));
+      return { exited: Promise.resolve(0), async kill() {} };
+    },
+  });
+  await React.act(async () => {});
+  const renderer = present(renderers["authenticated-broker"]);
+  assert.equal(renderer.drafts, true);
+  assert.equal(renderer.matches("https://other.example.org/"), false);
+  const url = "https://dev.wip.example.org/pricing";
+  assert.ok(renderer.matches(url));
+  await render(renderer.id, { url, size: "small" });
+  assert.equal(present(drawn.at(-1)).title, "Pricing experiment");
 });

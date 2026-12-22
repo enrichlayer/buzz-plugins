@@ -217,7 +217,7 @@ export async function loadBrokerConfig(configPath = defaultConfigPath(), options
     if (rule && privateOwner) titles.push(rule);
     else problems.push("Skipped an invalid Access title path or non-private configuration.");
   }
-  return { brokers, problems, titles, wipLinearFallback: privateOwner && parsed?.wipLinearFallback === true };
+  return { brokers, problems, titles, previewDrafts: privateOwner && parsed?.previewDrafts === true, wipLinearFallback: privateOwner && parsed?.wipLinearFallback === true };
 }
 
 /** Return ONLY the configured host patterns — never broker URLs or tokens. */
@@ -396,7 +396,7 @@ async function main(argv) {
   const [command, target] = argv;
   const config = await loadBrokerConfig();
   if (command === "hosts") {
-    process.stdout.write(JSON.stringify({ hostPatterns: listHostPatterns(config) }) + "\n");
+    process.stdout.write(JSON.stringify({ hostPatterns: listHostPatterns(config), ...(config.previewDrafts ? { previewDrafts: true } : {}) }) + "\n");
     return;
   }
   if (command === "unfurl" && target) {
