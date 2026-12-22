@@ -62,7 +62,7 @@ jobs:
 
   sign:
     needs: check
-    runs-on: macos-15
+    runs-on: macos-15-intel
     environment: plugin-signing
     permissions:
       contents: write
@@ -86,10 +86,10 @@ jobs:
           [ "$branch" = "development" ] || branch="main"
           node scripts/managed-policy.mjs pin team/managed-plugins.json dist/managed-plugins.json --reference "$branch"
           node scripts/managed-policy.mjs check dist/managed-plugins.json --reference "$branch"
-          gh release download "buzzodz-v$TOOL_VERSION" -D tool -p SHA256SUMS -p SHA256SUMS.sig -p "buzzodz-$TOOL_VERSION-aarch64-apple-darwin"
+          gh release download "buzzodz-v$TOOL_VERSION" -D tool -p SHA256SUMS -p SHA256SUMS.sig -p "buzzodz-$TOOL_VERSION-x86_64-apple-darwin"
           node scripts/managed-policy.mjs verify tool/SHA256SUMS sums
-          (cd tool && grep " buzzodz-$TOOL_VERSION-aarch64-apple-darwin\$" SHA256SUMS | shasum -a 256 -c -)
-          mv "tool/buzzodz-$TOOL_VERSION-aarch64-apple-darwin" tool/buzzodz
+          (cd tool && grep " buzzodz-$TOOL_VERSION-x86_64-apple-darwin\$" SHA256SUMS | shasum -a 256 -c -)
+          mv "tool/buzzodz-$TOOL_VERSION-x86_64-apple-darwin" tool/buzzodz
           chmod 755 tool/buzzodz
       - name: Sign with buzzodz
         env:
