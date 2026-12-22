@@ -152,6 +152,12 @@ Links on `*.wip.enrichlayer.com` are previewed by Control Panel's broker, which 
 
 With environment variables instead: `"CF-Access-Client-Id": { "env": "CP_ACCESS_CLIENT_ID" }, "CF-Access-Client-Secret": { "env": "CP_ACCESS_CLIENT_SECRET" }`.
 
+For a local fallback, set `"wipLinearFallback": true` at the top level of your private configuration and update the helper.
+If the Control Panel broker returns HTTP 5xx for a Factory preview, the helper looks up the issue key from the hostname
+using your VerticalInt profile in `el-linear` (on macOS, `~/Library/pnpm/el-linear`). Only the key goes to Linear.
+The card shows the issue title, “Preview status unavailable”, the key and the page path. It opens the original URL.
+Successful broker cards take priority. Access denials never trigger the lookup.
+
 #### Local Access titles (optional)
 
 For a trusted HTML site without a broker endpoint, add a top-level `accessTitles` array to the private helper config.

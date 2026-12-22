@@ -352,3 +352,34 @@ test("Access titles require explicit paths and private config, never follow redi
     }
   });
 });
+
+test("WIP fallback looks up only the issue key on a server error and preserves the exact link", async () => {
+  const url = "https://el-lander-fe-1234-demo-12345678-01234567--abcdef123456-abcd0123.wip.enrichlayer.com/page?filter=test#section";
+  const calls = [];
+  const lookupIssue = async (...args) => {
+    calls.push(args);
+    return { identifier: "FE-1234", title: "Issue title" };
+  };
+  const options = { lookupIssue, fetchImpl: async () => new Response(null, { status: 502 }) };
+  const config = { ...cpRule({}), wipLinearFallback: true };
+  await withConfig(config, {}, async cfg => {
+    assert.deepEqual(await unfurlViaBroker(url, cfg, options), {
+      title: "Issue title", provider: "Linear", badge: "Preview status unavailable", subtitle: "FE-1234 · /page", url,
+    });
+    for (const other of [url.replace("demo", "demo.extra"), url.replace("1234", "oops"), url.replace(".com/", ".com:8443/")]) {
+      assert.equal(await unfurlViaBroker(other, cfg, options), null);
+    }
+    for (const status of [302, 401, 403, 404, 429]) {
+      assert.equal(await unfurlViaBroker(url, cfg, { lookupIssue, fetchImpl: async () => new Response(null, { status }) }), null);
+    }
+    assert.equal((await unfurlViaBroker(url, cfg, { lookupIssue, fetchImpl: recordingFetch([]) })).title, "Preview");
+    for (const lookup of [async () => ({ identifier: "FE-1", title: "Wrong" }), async () => { throw Error("private"); }]) {
+      const result = await resolveViaBroker(url, cfg, { ...options, lookupIssue: lookup });
+      assert.equal(result.error, "broker-refused");
+      assert.doesNotMatch(JSON.stringify(result), /private/);
+    }
+  });
+  await withConfig(cpRule({}), {}, async cfg => assert.equal(await unfurlViaBroker(url, cfg, options), null));
+  if (process.platform !== "win32") await withConfig(config, { mode: 0o644 }, async cfg => assert.equal(await unfurlViaBroker(url, cfg, options), null));
+  assert.deepEqual(calls, [["FE-1234"]]);
+});

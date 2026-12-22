@@ -10,6 +10,8 @@
 // behind an access proxy, e.g. `CF-Access-Client-Id` / `CF-Access-Client-Secret`).
 // Each value comes from an environment variable or from this 0600 config file; a
 // value is never printed, never put in an error and never sent after a redirect.
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -208,13 +210,14 @@ export async function loadBrokerConfig(configPath = defaultConfigPath(), options
       missing,
     });
   }
+  const privateOwner = fileIsPrivate && (process.getuid === undefined || (await stat(configPath)).uid === process.getuid());
   const titles = [];
   for (const raw of Array.isArray(parsed?.accessTitles) ? parsed.accessTitles : []) {
     const rule = titleRule(raw);
-    if (rule && fileIsPrivate && (process.getuid === undefined || (await stat(configPath)).uid === process.getuid())) titles.push(rule);
+    if (rule && privateOwner) titles.push(rule);
     else problems.push("Skipped an invalid Access title path or non-private configuration.");
   }
-  return { brokers, problems, titles };
+  return { brokers, problems, titles, wipLinearFallback: privateOwner && parsed?.wipLinearFallback === true };
 }
 
 /** Return ONLY the configured host patterns — never broker URLs or tokens. */
@@ -291,12 +294,38 @@ async function localTitle(target, rule, fetchImpl, timeoutMs) {
   }
 }
 
+// Only the issue key leaves the helper for this lookup. Keep the CLI inside Buzz's 15s budget.
+async function readIssue(key) {
+  const cli = process.platform === "darwin" ? join(homedir(), "Library", "pnpm", "el-linear") : "el-linear";
+  const { stdout } = await promisify(execFile)(cli, [
+    "issue", "get", key, "--profile", "verticalint", "--fields", "identifier,title", "--json",
+  ], { cwd: homedir(), timeout: 3500, maxBuffer: 65536 });
+  return JSON.parse(stdout);
+}
+
+async function wipIssueCard(target, lookup) {
+  // Factory immutable preview hosts include two short hashes before the revision and digest.
+  const match = /^[a-z0-9-]+?-([a-z]{2,10}-[1-9][0-9]{0,5})(?:-[a-z0-9-]+)?-[a-f0-9]{8}-[a-f0-9]{8}--[a-f0-9]{12}-[a-f0-9]{8}\.wip\.enrichlayer\.com$/.exec(target.hostname);
+  if (!match || target.port || target.hostname.split(".")[0].length > 63) return null;
+  const key = match[1].toUpperCase();
+  try {
+    const issue = await lookup(key);
+    if (issue?.identifier !== key) return null;
+    return sanitizeBrokerCard({
+      title: issue.title, provider: "Linear", badge: "Preview status unavailable",
+      subtitle: key + " · " + target.pathname,
+    }, target.href);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Ask the matching broker for a card. Returns `{ card }`, or `{ card: null, error, message }` where `error` is
  * `no-broker`, `not-configured`, `broker-refused` or `broker-unreachable`. A message names a header or an
  * environment variable, never a value.
  */
-export async function resolveViaBroker(rawUrl, config, { fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+export async function resolveViaBroker(rawUrl, config, { fetchImpl = globalThis.fetch, lookupIssue = readIssue, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const targetUrl = parseHttpsUrl(rawUrl);
   if (!targetUrl) return { card: null, error: "no-broker", message: "Not an https:// link." };
   const rule = config.titles?.find(path => path.origin === targetUrl.origin &&
@@ -325,6 +354,12 @@ export async function resolveViaBroker(rawUrl, config, { fetchImpl = globalThis.
       redirect: "error",
       signal: controller.signal,
     });
+    if (config.wipLinearFallback && broker.brokerUrl === "https://cp.enrichlayer.com/api/unfurl" &&
+        res.status >= 500 && res.status < 600) {
+      await res.body?.cancel();
+      const fallback = await wipIssueCard(targetUrl, lookupIssue);
+      if (fallback) return { card: fallback };
+    }
     if (!res.ok) return { card: null, error: "broker-refused", message: `Broker "${broker.name}" answered HTTP ${Number(res.status) || 0}.` };
     const card = sanitizeBrokerCard(await res.json(), targetUrl.href);
     return card ? { card } : { card: null, error: "broker-refused", message: `Broker "${broker.name}" returned no preview for this link.` };
