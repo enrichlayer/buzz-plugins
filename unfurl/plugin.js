@@ -828,14 +828,17 @@ function cleanText(value, max) {
 async function runHelperJson(host, args) {
 	if (!spawnsBroker(host)) return null;
 	try {
-		const child = await host.spawn("unfurl-broker", { args });
 		let out = "";
-		for await (const chunk of child.stdout) {
-			out += chunk;
-			if (out.length > 65536) break;
-		}
-		const { code } = await child.exited;
-		if (code !== 0 || !out.trim()) return null;
+		const child = await host.spawn("unfurl-broker", {
+			args,
+			onStdout(chunk) {
+				if (out.length <= 65536) out += chunk.slice(0, 65537 - out.length);
+			}
+		});
+		const timer = setTimeout(() => {
+			child.kill().catch(() => {});
+		}, 15e3);
+		if (await child.exited.finally(() => clearTimeout(timer)) !== 0 || out.length > 65536 || !out.trim()) return null;
 		return JSON.parse(out);
 	} catch {
 		return null;
@@ -864,16 +867,10 @@ function createBrokerClient(getHost) {
 		const pending = (async () => {
 			const parsed = await runHelperJson(getHost(), ["unfurl", url]);
 			const rawCard = isObject(parsed) && isObject(parsed.card) ? parsed.card : null;
-			if (!rawCard) {
-				cache.set(url, null);
-				return null;
-			}
+			if (!rawCard) return null;
 			const title = cleanText(rawCard.title, 200);
 			const validUrl = publicUrl(rawCard.url) ?? publicUrl(url);
-			if (!title || !validUrl) {
-				cache.set(url, null);
-				return null;
-			}
+			if (!title || !validUrl) return null;
 			const card = {
 				title,
 				subtitle: cleanText(rawCard.subtitle, 300) || void 0,
@@ -881,6 +878,7 @@ function createBrokerClient(getHost) {
 				badge: cleanText(rawCard.badge, 64) || void 0,
 				url: validUrl.href
 			};
+			if (cache.size >= 128) cache.clear();
 			cache.set(url, card);
 			return card;
 		})().finally(() => {
@@ -2006,6 +2004,7 @@ function shopeeItem(link) {
 function teamUrl(link) {
 	const url = shareablePage(shopeeItem(link)?.href ?? link);
 	if (!url) return;
+	if (/(^|\.)verticalint\.co$|\.enrichlayer\.com$/i.test(url.hostname) || /^\/internal(?:\/|$)/i.test(decodeURIComponent(url.pathname))) return;
 	const page = new URL(url.origin);
 	page.hostname = PREVIEW_HOST;
 	page.pathname = "/v2/" + url.hostname + url.pathname;
@@ -2535,28 +2534,35 @@ function apply(ctx) {
 			}) : null;
 		}
 	});
-	linkPreviews(ctx).registerLinkPreview({
-		id: "authenticated-broker",
-		title: "Authenticated link previews",
-		order: -5,
-		matches: (url) => broker.matches(url),
-		rail: true,
-		sizes: () => ({
-			small: true,
-			prefer: "small"
-		}),
-		component({ url, open, messageId, dismiss, size }) {
-			const quietHere = useQuiet();
-			const { isHidden, close } = useClose(url, messageId, dismiss);
-			return broker.matches(url) && !quietHere && !isHidden ? h(BrokerCard, {
-				key: url,
-				url,
-				open,
-				close,
-				size,
-				dismiss
-			}) : null;
-		}
+	let disposed = false;
+	ctx.effect?.(() => () => {
+		disposed = true;
+	});
+	brokerReady.then((ready) => {
+		if (!ready || disposed) return;
+		linkPreviews(ctx).registerLinkPreview({
+			id: "authenticated-broker",
+			title: "Authenticated link previews",
+			order: -5,
+			matches: (url) => broker.matches(url),
+			rail: true,
+			sizes: () => ({
+				small: true,
+				prefer: "small"
+			}),
+			component({ url, open, messageId, dismiss, size }) {
+				const quietHere = useQuiet();
+				const { isHidden, close } = useClose(url, messageId, dismiss);
+				return broker.matches(url) && !quietHere && !isHidden ? h(BrokerCard, {
+					key: url,
+					url,
+					open,
+					close,
+					size,
+					dismiss
+				}) : null;
+			}
+		});
 	});
 	if (SmallCard && readsPages(ctx.host)) {
 		const recoverPublic = createRecovery(ctx.host);

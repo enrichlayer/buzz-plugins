@@ -4,6 +4,7 @@
 // credentials stay outside Buzz Desktop and any organization can configure its own
 // broker in `~/.config/el-unfurl/brokers.json`. Zero internal hosts or secrets are
 // hardcoded here.
+import type { Host } from "@buzz/author";
 import { publicUrl } from "./links";
 import { fieldOf, isObject } from "./standard/json";
 
@@ -15,13 +16,11 @@ export interface BrokerCard {
   url: string;
 }
 
-export interface BrokerHostProcess {
-  stdout: AsyncIterable<string> | { [Symbol.asyncIterator](): AsyncIterator<string> };
-  exited: Promise<{ code: number | null }>;
-}
-
+// Use Buzz's real callback and exit-code contract, including in test doubles.
+type Spawn = NonNullable<Host["spawn"]>;
+type Child = Pick<Awaited<ReturnType<Spawn>>, "exited" | "kill">;
 export interface BrokerSpawningHost {
-  spawn(id: string, options?: { args?: readonly string[] }): Promise<BrokerHostProcess>;
+  spawn(id: string, options: { args: readonly string[]; onStdout(data: string): void }): Promise<Child>;
 }
 
 export function spawnsBroker(host: unknown): host is BrokerSpawningHost {
@@ -74,14 +73,14 @@ function cleanText(value: unknown, max: number): string {
 async function runHelperJson(host: unknown, args: readonly string[]): Promise<unknown> {
   if (!spawnsBroker(host)) return null;
   try {
-    const child = await host.spawn("unfurl-broker", { args });
     let out = "";
-    for await (const chunk of child.stdout) {
-      out += chunk;
-      if (out.length > 65_536) break;
-    }
-    const { code } = await child.exited;
-    if (code !== 0 || !out.trim()) return null;
+    const child = await host.spawn("unfurl-broker", {
+      args,
+      onStdout(chunk) { if (out.length <= 65_536) out += chunk.slice(0, 65_537 - out.length); },
+    });
+    const timer = setTimeout(() => { void child.kill().catch(() => {}); }, 15_000);
+    const code = await child.exited.finally(() => clearTimeout(timer));
+    if (code !== 0 || out.length > 65_536 || !out.trim()) return null;
     return JSON.parse(out);
   } catch {
     return null;
@@ -102,7 +101,7 @@ export interface BrokerClient {
 /** In-memory broker client: discovers configured host patterns once and caches fetched cards per session. */
 export function createBrokerClient(getHost: () => unknown): BrokerClient {
   let hostPatterns: string[] = [];
-  const cache = new Map<string, BrokerCard | null>();
+  const cache = new Map<string, BrokerCard>();
   const inflight = new Map<string, Promise<BrokerCard | null>>();
 
   async function refreshHosts(): Promise<readonly string[]> {
@@ -128,13 +127,11 @@ export function createBrokerClient(getHost: () => unknown): BrokerClient {
       const parsed = await runHelperJson(getHost(), ["unfurl", url]);
       const rawCard = isObject(parsed) && isObject(parsed.card) ? parsed.card : null;
       if (!rawCard) {
-        cache.set(url, null);
         return null;
       }
       const title = cleanText(rawCard.title, 200);
       const validUrl = publicUrl(rawCard.url) ?? publicUrl(url);
       if (!title || !validUrl) {
-        cache.set(url, null);
         return null;
       }
       const card: BrokerCard = {
@@ -144,6 +141,7 @@ export function createBrokerClient(getHost: () => unknown): BrokerClient {
         badge: cleanText(rawCard.badge, 64) || undefined,
         url: validUrl.href,
       };
+      if (cache.size >= 128) cache.clear();
       cache.set(url, card);
       return card;
     })().finally(() => {

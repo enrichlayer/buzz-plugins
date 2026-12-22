@@ -3,8 +3,8 @@
 //
 // Reads user-configured broker rules from `~/.config/el-unfurl/brokers.json` (or
 // `EL_UNFURL_BROKERS_CONFIG`). Credentials stay strictly inside this helper and
-// are sent ONLY to the matching rule's HTTPS `brokerUrl` — never to the target
-// URL, never to another broker, never to Buzz Desktop / localStorage.
+// are sent only to the configured HTTPS broker. Optional local title reads use separate
+// Access environment variables on exact, explicitly approved origins and paths.
 //
 // A broker rule may carry a bearer token and/or named request headers (for a broker
 // behind an access proxy, e.g. `CF-Access-Client-Id` / `CF-Access-Client-Secret`).
@@ -208,7 +208,13 @@ export async function loadBrokerConfig(configPath = defaultConfigPath(), options
       missing,
     });
   }
-  return { brokers, problems };
+  const titles = [];
+  for (const raw of Array.isArray(parsed?.accessTitles) ? parsed.accessTitles : []) {
+    const rule = titleRule(raw);
+    if (rule && fileIsPrivate && (process.getuid === undefined || (await stat(configPath)).uid === process.getuid())) titles.push(rule);
+    else problems.push("Skipped an invalid Access title path or non-private configuration.");
+  }
+  return { brokers, problems, titles };
 }
 
 /** Return ONLY the configured host patterns — never broker URLs or tokens. */
@@ -217,6 +223,7 @@ export function listHostPatterns(config) {
   for (const broker of config.brokers) {
     for (const p of broker.hostPatterns) seen.add(p);
   }
+  for (const rule of config.titles ?? []) seen.add(rule.hostname);
   return [...seen];
 }
 
@@ -243,6 +250,47 @@ export function sanitizeBrokerCard(payload, fallbackUrl) {
   return { title, subtitle, provider, badge, url: parsedUrl.href };
 }
 
+// Optional local HTML reads. Only a private, user-owned configuration can opt in.
+// Exact origins and simple paths keep credentials away from redirects and lookalike hosts.
+function titleRule(raw) {
+  const url = parseHttpsUrl(raw);
+  if (!url || url.href !== raw || url.port || url.hostname.includes("*") || normalizeHostPattern(url.hostname) !== url.hostname || /^\d+[.\d]*$/.test(url.hostname) ||
+      !/^\/[a-z0-9_-]+(?:\/[a-z0-9_-]+)*\/?$/i.test(url.pathname)) return null;
+  return url;
+}
+
+async function localTitle(target, rule, fetchImpl, timeoutMs) {
+  const refused = { card: null, error: "broker-refused", message: "No readable title at this address." };
+  if (target.search || !/^\/[a-z0-9_-]+(?:\/[a-z0-9_-]+)*\/?$/i.test(target.pathname)) return refused;
+  const id = headerValue(process.env.CF_ACCESS_CLIENT_ID);
+  const secret = headerValue(process.env.CF_ACCESS_CLIENT_SECRET);
+  if (!id || !secret) return { card: null, error: "not-configured", message: "Local Access credentials unavailable." };
+  try {
+    const page = await fetchImpl(rule.origin + target.pathname, {
+      method: "GET", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+      headers: { Accept: "text/html", "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret },
+    });
+    if (page.status !== 200 || !/^text\/html(?:;|$)/i.test(page.headers.get("content-type") ?? "")) {
+      await page.body?.cancel();
+      return refused;
+    }
+    let head = "";
+    const decoder = new TextDecoder();
+    for await (const chunk of page.body) {
+      head += decoder.decode(chunk, { stream: true });
+      if (/<\/title\s*>|<\/head\s*>/i.test(head) || head.length >= 131072) break;
+    }
+    const raw = head.slice(0, 131072).replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+      .match(/<title\b[^>]*>([^<]{1,1024})<\/title\s*>/i)?.[1];
+    const entities = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", "#39": "'", "#x27": "'" };
+    const title = cleanText(raw?.replace(/&(amp|quot|apos|lt|gt|#39|#x27);/g, (_, key) => entities[key]), MAX_TITLE);
+    if (!title || /cloudflare access|just a moment|access denied|\b(?:sign[ -]?in|log[ -]?in|forbidden|not found)\b/i.test(title)) return refused;
+    return { card: { title, provider: rule.hostname, url: target.href } };
+  } catch {
+    return refused;
+  }
+}
+
 /**
  * Ask the matching broker for a card. Returns `{ card }`, or `{ card: null, error, message }` where `error` is
  * `no-broker`, `not-configured`, `broker-refused` or `broker-unreachable`. A message names a header or an
@@ -251,6 +299,9 @@ export function sanitizeBrokerCard(payload, fallbackUrl) {
 export async function resolveViaBroker(rawUrl, config, { fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const targetUrl = parseHttpsUrl(rawUrl);
   if (!targetUrl) return { card: null, error: "no-broker", message: "Not an https:// link." };
+  const rule = config.titles?.find(path => path.origin === targetUrl.origin &&
+    (path.pathname.endsWith("/") ? targetUrl.pathname.startsWith(path.pathname) : targetUrl.pathname === path.pathname));
+  if (rule) return localTitle(targetUrl, rule, fetchImpl, timeoutMs);
   const broker = findMatchingBroker(config, targetUrl);
   if (!broker) return { card: null, error: "no-broker", message: "No configured broker matches this link's host." };
   const missing = broker.missing ?? [];

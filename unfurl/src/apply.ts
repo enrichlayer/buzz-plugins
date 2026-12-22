@@ -141,20 +141,24 @@ export function apply(ctx: Context): void {
     },
   });
 
-  // Authenticated unfurl broker: resolves links matching the user's locally configured host patterns
-  // through the optional `enrichlayer-unfurl-broker` helper (zero hardcoded org hosts or tokens).
-  linkPreviews(ctx).registerLinkPreview({
-    id: "authenticated-broker",
-    title: "Authenticated link previews",
-    order: -5,
-    matches: url => broker.matches(url),
-    rail: true,
-    sizes: () => ({ small: true, prefer: "small" }),
-    component({ url, open, messageId, dismiss, size }) {
-      const quietHere = useQuiet();
-      const { isHidden, close } = useClose(url, messageId, dismiss);
-      return broker.matches(url) && !quietHere && !isHidden ? h(BrokerCard, { key: url, url, open, close, size, dismiss }) : null;
-    },
+  // Register after discovery so Buzz re-evaluates links already on screen.
+  let disposed = false;
+  ctx.effect?.(() => () => { disposed = true; });
+  void brokerReady.then(ready => {
+    if (!ready || disposed) return;
+    linkPreviews(ctx).registerLinkPreview({
+      id: "authenticated-broker",
+      title: "Authenticated link previews",
+      order: -5,
+      matches: url => broker.matches(url),
+      rail: true,
+      sizes: () => ({ small: true, prefer: "small" }),
+      component({ url, open, messageId, dismiss, size }) {
+        const quietHere = useQuiet();
+        const { isHidden, close } = useClose(url, messageId, dismiss);
+        return broker.matches(url) && !quietHere && !isHidden ? h(BrokerCard, { key: url, url, open, close, size, dismiss }) : null;
+      },
+    });
   });
 
   // Older hosts keep their own web card. A variant never changes the link Buzz opens or dismisses.

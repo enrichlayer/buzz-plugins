@@ -2,15 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createBrokerClient, matchesBrokerHost } from "./plugin.ts";
 
-function fakeProcess(output: string, code = 0) {
-  return {
-    stdout: {
-      async *[Symbol.asyncIterator]() {
-        if (output) yield output;
-      },
-    },
-    exited: Promise.resolve({ code }),
-  };
+function fakeProcess(write: (data: string) => void, output: string, code = 0) {
+  write(output.slice(0, 3));
+  write(output.slice(3));
+  return { exited: Promise.resolve(code), async kill() {} };
 }
 
 test("matchesBrokerHost matches wildcard and exact hosts, rejects non-HTTPS and unmatched hosts", () => {
@@ -30,14 +25,14 @@ test("createBrokerClient discovers hosts, loads and caches sanitized cards, and 
 
   const calls: string[][] = [];
   const client = createBrokerClient(() => ({
-    async spawn(id: string, opts?: { args?: readonly string[] }) {
+    async spawn(id: string, opts: { args: readonly string[]; onStdout(data: string): void }) {
       assert.equal(id, "unfurl-broker");
       const args = [...(opts?.args ?? [])];
       calls.push(args);
       if (args[0] === "hosts") {
-        return fakeProcess(JSON.stringify({ hostPatterns: ["*.acme.com"] }));
+        return fakeProcess(opts.onStdout, JSON.stringify({ hostPatterns: ["*.acme.com"] }));
       }
-      return fakeProcess(JSON.stringify({
+      return fakeProcess(opts.onStdout, JSON.stringify({
         card: {
           title: "PAYG Conversion — Acme",
           subtitle: "$36k · Stage: REPLIED",
@@ -65,4 +60,19 @@ test("createBrokerClient discovers hosts, loads and caches sanitized cards, and 
   assert.deepEqual(client.read("https://crm.acme.com/object/opportunity/123"), card);
   await client.load("https://crm.acme.com/object/opportunity/123");
   assert.equal(calls.length, 2);
+});
+
+test("failed broker reads are retried on remount and oversized output is rejected", async () => {
+  let tries = 0;
+  const client = createBrokerClient(() => ({
+    async spawn(_id: string, { onStdout }: { onStdout(data: string): void }) {
+      tries++;
+      const json = JSON.stringify({ card: { title: "Preview" } });
+      return fakeProcess(onStdout, tries === 2 ? json + " ".repeat(66000) : json, tries === 1 ? 1 : 0);
+    },
+  }));
+  const url = "https://example.org/docs";
+  assert.equal(await client.load(url), null);
+  assert.equal(await client.load(url), null);
+  assert.equal((await client.load(url))?.title, "Preview");
 });

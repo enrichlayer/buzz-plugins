@@ -188,7 +188,7 @@ test("an empty Buzz card for a non-product gets a native card with its original 
   }, bundled("empty"));
   const renderer = present(renderers["web-recovery"]);
   assert.equal(renderer.matches(story), true);
-  for (const link of ["https://news.local/post", "https://github.com/org/repo", "https://site.com/a.pdf", "https://site.com/?token=private"]) {
+  for (const link of ["https://example.com/internal/docs/topic", "https://example.org/%69nternal/notes", "https://news.local/post", "https://github.com/org/repo", "https://site.com/a.pdf", "https://site.com/?token=private"]) {
     assert.equal(renderer.matches(link), false);
   }
   const dismiss = async () => {};
@@ -235,4 +235,27 @@ test("traffic checks expose only a same-store product path to recovery", async t
   assert.deepEqual(reads, ["https://buzz-product-preview.verticalint-cloudflare.workers.dev/v2/shopee.co.th/product/123/456"]);
   assert.equal(present(drawn.at(-1)).title, "Shopee product #456");
   assert.equal(present(drawn.at(-1)).url, url);
+});
+
+test("discovery registers a protected card for an already open message without public recovery", async t => {
+  let release: () => void = () => { throw new Error("Discovery has not started"); };
+  const discovery = new Promise<void>(resolve => { release = resolve; });
+  let reads = 0;
+  const { render, renderers, drawn } = harness(t, {
+    async readPage() { reads++; return { status: 502 }; },
+    async spawn(_id: string, { args, onStdout }: { args: string[]; onStdout(data: string): void }) {
+      if (args[0] === "hosts") await discovery;
+      onStdout(JSON.stringify(args[0] === "hosts"
+        ? { hostPatterns: ["docs.example.org"] }
+        : { card: { title: "Team handbook" } }));
+      return { exited: Promise.resolve(0), async kill() {} };
+    },
+  }, bundled("empty"));
+  const props = { url: "https://docs.example.org/post", messageId: "sent", size: "small" as const };
+  await render("web-recovery", props);
+  await React.act(async () => { release(); });
+  assert.ok(present(renderers["authenticated-broker"]).matches(props.url));
+  await render("authenticated-broker", props);
+  assert.equal(present(drawn.at(-1)).title, "Team handbook");
+  assert.equal(reads, 0);
 });

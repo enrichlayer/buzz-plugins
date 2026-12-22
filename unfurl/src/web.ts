@@ -21,6 +21,9 @@ function shopeeItem(link: string): URL | null {
 export function teamUrl(link: string): string | undefined {
   const url = shareablePage(shopeeItem(link)?.href ?? link);
   if (!url) return;
+  // Never send team-internal links to the public service, even without a local helper.
+  if (/(^|\.)verticalint\.co$|\.enrichlayer\.com$/i.test(url.hostname) ||
+      /^\/internal(?:\/|$)/i.test(decodeURIComponent(url.pathname))) return;
   const page = new URL(url.origin);
   page.hostname = PREVIEW_HOST;
   page.pathname = "/v2/" + url.hostname + url.pathname;

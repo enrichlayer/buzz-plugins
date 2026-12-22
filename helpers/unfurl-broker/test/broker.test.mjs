@@ -324,3 +324,31 @@ test("a broker's refusal or a failed request never carries a credential into the
   const noCard = await resolveViaBroker("https://demo.wip.enrichlayer.com/x", cfg, { fetchImpl: async () => ({ ok: true, status: 200, async json() { return { error: "not_found", message: "No preview" }; } }) });
   assert.equal(noCard.error, "broker-refused");
 });
+
+test("Access titles require explicit paths and private config, never follow redirects or forward queries", async () => {
+  const base = "https://docs.example.org/";
+  const rules = { accessTitles: [base + "docs/", base + "dashboard", "https://*.example.org/app/"] };
+  const env = { CF_ACCESS_CLIENT_ID: ID_VALUE, CF_ACCESS_CLIENT_SECRET: SECRET_VALUE };
+  await withConfig(rules, { mode: 0o644, env }, async cfg => assert.deepEqual(listHostPatterns(cfg), []));
+  await withConfig(rules, { env }, async cfg => {
+    assert.deepEqual(listHostPatterns(cfg), ["docs.example.org"]);
+    const calls = [];
+    const fetchImpl = async (url, options) => {
+      calls.push(url);
+      assert.equal(options.redirect, "error");
+      assert.equal(options.headers["CF-Access-Client-Secret"], SECRET_VALUE);
+      return new Response("<title>Tools &amp; docs</title>", { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    };
+    for (const path of ["dashboard-more", "docs/../admin", "docs/x?session=secret", "docs/%2fadmin", "docs/a;b", "api"]) {
+      assert.equal(await unfurlViaBroker(base + path, cfg, { fetchImpl }), null);
+    }
+    assert.equal(await unfurlViaBroker("https://docs.example.org.evil.org/docs/x", cfg, { fetchImpl }), null);
+    assert.equal((await unfurlViaBroker(base + "docs/page#section", cfg, { fetchImpl })).title, "Tools & docs");
+    assert.equal((await unfurlViaBroker(base + "dashboard", cfg, { fetchImpl })).provider, "docs.example.org");
+    assert.deepEqual(calls, [base + "docs/page", base + "dashboard"]);
+    for (const title of ["Sign in", "Cloudflare Access", "Just a moment..."]) {
+      assert.equal(await unfurlViaBroker(base + "dashboard", cfg, { fetchImpl: async () =>
+        new Response("<title>" + title + "</title>", { headers: { "Content-Type": "text/html" } }) }), null);
+    }
+  });
+});

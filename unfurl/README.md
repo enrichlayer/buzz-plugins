@@ -152,6 +152,18 @@ Links on `*.wip.enrichlayer.com` are previewed by Control Panel's broker, which 
 
 With environment variables instead: `"CF-Access-Client-Id": { "env": "CP_ACCESS_CLIENT_ID" }, "CF-Access-Client-Secret": { "env": "CP_ACCESS_CLIENT_SECRET" }`.
 
+#### Local Access titles (optional)
+
+For a trusted HTML site without a broker endpoint, add a top-level `accessTitles` array to the private helper config.
+For example, `"accessTitles": ["https://docs.example.org/handbook/", "https://app.example.org/dashboard"]`.
+A trailing slash allows descendants. Otherwise only the exact path is allowed. Use only trusted origins and
+read-only routes. Viewing a matching link in a sent message triggers a local authenticated GET.
+
+The helper uses the existing `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` environment variables.
+It skips queries, strips fragments, rejects redirects and reads only a bounded HTML title. It never retrieves a
+protected image. Update the helper executable separately and reload Buzz after changing rules.
+The helper reserves the configured hosts for private previews even when a path is not allowed.
+
 #### Checking a setup
 
 - `enrichlayer-unfurl-broker check` lists each rule's name, host patterns, broker host, header names and what is still missing. It never prints a value.
@@ -160,7 +172,7 @@ With environment variables instead: `"CF-Access-Client-Id": { "env": "CP_ACCESS_
 #### What is sent where
 
 - Credentials are read only by the helper. They never enter Buzz Desktop, the plugin or `localStorage`, and are never printed or put in an error.
-- They are sent only to the rule's `brokerUrl`, which must be `https://`, and only for a link whose host matches the rule. A redirect is never followed, so a credential never reaches another address. Nothing is sent while a configured value is missing.
+- Broker credentials are sent only to the rule's `brokerUrl`, which must be `https://`, and only for a link whose host matches the rule. A redirect is never followed, so a credential never reaches another address. Nothing is sent while a configured value is missing.
 - The plugin learns only the host patterns and, per link, the preview's title, subtitle, provider, badge and address. Without the helper or a matching rule, nothing is fetched.
 
 ## What it stores and shares
@@ -169,7 +181,7 @@ When Buzz displays a post link, this device asks X for the post by its ID; X see
 IDs. For a product link, the store and image provider see your IP address and the requested addresses.
 For an empty web preview or failed product read, the [team service](../helpers/product-preview/README.md)
 receives your IP and the public HTTPS URL, including its path and query. The plugin drops fragments and skips
-local names, credentials, known account routes and common signed links. These checks cannot recognize every
+local names, team infrastructure subdomains, internal paths, credentials, known account routes and common signed links. These checks cannot recognize every
 private link. Write a sensitive link as `<https://…>` to suppress previews. The plugin sends no surrounding
 message text, channel or account information. It reuses recent results in memory for one minute.
 Buzz reads thumbnails directly from image providers.
