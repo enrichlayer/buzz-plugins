@@ -1,4 +1,4 @@
-// Reading the publisher's incident messages: one message, and the queue of incident threads.
+// Reading published alerts. Only Grafana snapshots feed the queue or the claim action.
 import { isOneOfStrictly } from "./standard/json";
 import type { ChannelMessage, Incident, QueueEvent, QueueItem, Severity, Status } from "./types";
 
@@ -73,9 +73,22 @@ export function queue(
 }
 
 export type Change = Pick<Incident, "detail" | "count" | "severity" | "status">;
+export type SentryIssue = Readonly<{ title: string; detail: string; url: string; host: string }>;
 export type PublishedMessage =
+  | { kind: "sentry"; state: SentryIssue }
   | { kind: "root"; state: Incident }
   | { kind: "reply"; state: Change };
+
+// A Sentry notification is a fenced pair of plain text lines followed by one canonical
+// issue URL. The host is verified along with the publisher before this becomes a link.
+function sentryIssue(content: string): SentryIssue | undefined {
+  const lines = content.split("\n");
+  const [header, start, title, detail, end, url] = lines;
+  if (lines.length !== 6 || header !== "Sentry issue" || start !== "```" || end !== "```") return;
+  if (!title.trim() || !detail.trim() || /\r|```/.test(title + detail)) return;
+  const link = /^https:\/\/([a-z0-9-]+\.sentry\.io)\/issues\/[1-9]\d*\/$/.exec(url);
+  if (link) return { title, detail, url, host: link[1] };
+}
 
 // Compact replies describe a change. Only full snapshots feed the queue or the claim action.
 function compactReply(content: string): Change | undefined {
@@ -94,15 +107,22 @@ function compactReply(content: string): Change | undefined {
   };
 }
 
-export function incident(message: ChannelMessage): PublishedMessage | undefined {
+export function alertMessage(message: ChannelMessage): PublishedMessage | undefined {
   if (!message || !hex.test(message.id) || !hex.test(message.authorId)) return;
   if (message.signerId != null && message.signerId !== message.authorId) return;
   for (const ref of [message.threadRootId, message.replyParentId]) {
     if (ref != null && (!hex.test(ref) || ref === message.id)) return;
   }
   const content = message.sourceContent ?? message.content;
+  if (typeof content !== "string" || content.length > 8192) return;
+  const reply = message.threadRootId || message.replyParentId;
+  if (content.startsWith("Sentry issue\n")) {
+    if (reply) return;
+    const state = sentryIssue(content);
+    return state && { kind: "sentry", state };
+  }
   const snapshot = parse(content);
-  if (message.threadRootId || message.replyParentId) {
+  if (reply) {
     const state = snapshot ?? compactReply(content);
     return state && { kind: "reply", state };
   }

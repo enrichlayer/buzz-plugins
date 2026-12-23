@@ -1,14 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import type { Context } from "@buzz/author";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { parse, queue } from "./plugin.ts";
-import type { Plugin } from "./plugin.ts";
+import { apply, channel, grafana, id, issue, issueURL, middleware, origin, publisher, sentry, sentryHost, viewer } from "./fixtures.ts";
 
 // EL Hub's built plugin.js: this test declares only the catalog fields it checks (a contract between the two plugins).
 const { CATALOG }: { CATALOG: readonly Readonly<{ id: string; required: boolean }>[] } = await import(
@@ -30,11 +28,6 @@ function present<T>(value: T | null | undefined): T {
   return value;
 }
 
-const viewer = "1".repeat(64),
-  publisher = "2".repeat(64),
-  id = "3".repeat(64);
-const origin = "https://example.invalid",
-  channel = "fixture-channel";
 const binding = { origin, channel, publisher };
 function content(status = "Needs an owner", version = 1, count = 3) {
   return [
@@ -74,15 +67,6 @@ test("one queue item per root, including reordered edits, recoveries and deletio
   assert.deepEqual(queue([{ ...event, tags: [["h", "another"]] }], binding), []);
 });
 
-// Exercise the shipped plugin with a fictitious pin. Keep real channel data out of fixtures.
-const source = readFileSync(new URL("../plugin.js", import.meta.url), "utf8");
-const pin = createHash("sha256")
-  .update(JSON.stringify([origin, channel, publisher]))
-  .digest("hex");
-const fixture = source.replace(/const BINDING = "[a-f0-9]{64}"/, 'const BINDING = "' + pin + '"');
-assert.notEqual(fixture, source);
-const { apply }: Plugin = await import("data:text/javascript;base64," + Buffer.from(fixture).toString("base64"));
-
 test("verify private membership and all three identities before reading, rendering or replying", async () => {
   const dom = new JSDOM("<main></main>");
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
@@ -119,7 +103,7 @@ test("verify private membership and all three identities before reading, renderi
   const root = createRoot(present(document.querySelector("main")));
   const button = () => document.querySelector("button");
   const render = async (entry: Rendered | undefined, m?: object) => {
-    await act(() => root.render(React.createElement(present(entry).component, { message: m })));
+    await act(async () => root.render(React.createElement(present(entry).component, { message: m })));
     // Drain the effect and the asynchronous digest before checking the DOM.
     for (let i = 0; i < 5; i++) await act(() => new Promise((r) => setTimeout(r, 10)));
   };
@@ -133,6 +117,7 @@ test("verify private membership and all three identities before reading, renderi
       { metadataPending: true },
       { archived: true },
       { viewerMembership: { joined: false } },
+      { viewerMembership: { pubkey: publisher, joined: true } },
       { members: [publisher] },
     ]) {
       list.channels = [{ ...info, ...change }];
@@ -156,7 +141,9 @@ test("verify private membership and all three identities before reading, renderi
     info.visibility = "open";
     await act(() => present(button()).click());
     assert.equal(replies.length, 0);
+    assert.equal(button(), null, "the action disappears when access is lost");
     info.visibility = "private";
+    await render(card, message);
     await act(() => {
       present(button()).click();
       present(button()).click();
@@ -273,14 +260,14 @@ test("a batch of new messages for the alerts channel refreshes the queue without
     for (let i = 0; i < 5; i++) await act(() => new Promise((r) => setTimeout(r, 10)));
   };
   try {
-    await act(() => root.render(React.createElement(present(page).component)));
+    await act(async () => root.render(React.createElement(present(page).component)));
     await settle();
     assert.equal(reads.length, 1);
     assert.equal(listeners.length, 1);
-    await act(() => listeners[0]([{ channelId: "other-channel", messageId: "4".repeat(64) }]));
+    await act(async () => listeners[0]([{ channelId: "other-channel", messageId: "4".repeat(64) }]));
     await settle();
     assert.equal(reads.length, 1, "a batch for another channel does not refresh");
-    await act(() =>
+    await act(async () =>
       listeners[0]([
         { channelId: "other-channel", messageId: "4".repeat(64) },
         { channelId: channel, messageId: "5".repeat(64) },
@@ -294,4 +281,143 @@ test("a batch of new messages for the alerts channel refreshes the queue without
     dom.window.close();
   }
   assert.equal(unsubscribed, true);
+});
+
+test("verified alert channels stay separate across navigation, edits and membership changes", async () => {
+  const dom = new JSDOM("<main></main>");
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const subscribers = new Set<() => void>();
+  const replies: unknown[][] = [], reads: (readonly Filter[])[] = [];
+  const subscribe = () => () => {};
+  const directory = [
+    { id: channel, name: "alerts", members: [viewer, publisher] },
+    { id: sentry.channelId, name: "alerts-sentry", members: [viewer, sentry.authorId, grafana.authorId] },
+    { id: middleware.channelId, name: "alerts-endpoint-middleware", members: [viewer, middleware.authorId] },
+    { id: grafana.channelId, name: "alerts-grafana", members: [viewer, grafana.authorId, sentry.authorId] },
+  ].map((entry) => ({ ...entry, visibility: "private" }));
+  let list = { channels: directory };
+  const changeList = async (channels: typeof directory) => {
+    list = { channels };
+    await act(async () => { subscribers.forEach((notify) => notify()); });
+  };
+  const profiles = new Map<string, unknown>();
+  const c = {
+    status: "ready", scope: origin + ":" + viewer, generation: 1,
+    session: {
+      viewer,
+      channels: {
+        list: () => list,
+        subscribeList: (f: () => void) => { subscribers.add(f); return () => subscribers.delete(f); },
+      },
+      messages: { reply: (...args: unknown[]) => replies.push(args) },
+      profiles: { subscribe, snapshot: () => profiles, ensure: () => {} },
+      read: async (filters: readonly Filter[]) => { reads.push(filters); return []; },
+    },
+  };
+  let card: Card | undefined, page: Rendered | undefined;
+  apply(host({
+    react: React,
+    relay: { subscribe, snapshot: () => c },
+    reflect: { get: (name: string) => name === "ui" ? {
+      Button: ({ onClick, children }: { onClick: () => void; children: React.ReactNode }) =>
+        React.createElement("button", { onClick, "data-host": "" }, children),
+      Badge: ({ tone, children }: { tone: string; children: string }) =>
+        React.createElement("span", { "data-host-tone": tone }, children),
+    } : undefined },
+    conversation: { ui: { Workspace: () => null }, registerMessage: (x: Card) => (card = x) },
+    pages: { register: (x: Rendered) => (page = x) },
+  }));
+  const root = createRoot(present(document.querySelector("main")));
+  const render = async (m?: object) => {
+    await act(async () => root.render(React.createElement(present(m ? card : page).component, { message: m })));
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+  };
+  const matches = present(card).matches;
+  const general = { ...sentry, id, content: issue };
+  const endpoint = { ...middleware, id: "7".repeat(64), content: issue };
+  const alert = { ...message, ...grafana };
+  const plain = () => assert.equal(document.querySelector("article, a, button, .el-grafana-update"), null);
+  try {
+    for (const m of [general, endpoint]) {
+      assert.ok(matches(m));
+      await render(m);
+      const node = present(document.querySelector('article[aria-label="Sentry issue"]'));
+      assert.match(node.textContent, /Request timed out/);
+      assert.match(node.textContent, /Profile lookup/);
+      const link = present(node.querySelector("a"));
+      assert.equal(link.href, issueURL);
+      assert.equal(link.rel, "noopener noreferrer");
+      assert.equal(node.querySelector("button"), null);
+      assert.equal(matches({ ...m, content: content() }), false);
+      assert.equal(matches({ ...m, signerId: viewer }), false);
+      assert.equal(matches({ ...m, threadRootId: "8".repeat(64) }), false);
+    }
+    await render({ ...general, sourceContent: issue.replace("Request timed out", "<img src=x>") });
+    assert.equal(document.querySelector("img"), null);
+    assert.equal(document.querySelector("article strong")?.textContent, "<img src=x>");
+    for (const content of [
+      "Sentry issue", issue + "\nmore", issue.replace("Request timed out", ""),
+      issue.replace("```", ""), issue.replace("https:", "http:"), issue + "?redirect=x",
+      issue.replace(sentryHost, sentryHost + ".invalid"), issue.replace("/issues/12345/", "/admin/"),
+      issue.replace(issueURL, "javascript:alert(1)"), issue.replace("timed out", "x".repeat(8192)),
+    ]) assert.equal(matches({ ...general, content }), false);
+    for (const change of [
+      { authorId: grafana.authorId }, { authorId: viewer }, { signerId: viewer },
+      { sourceContent: issue.replace(sentryHost, "other.sentry.io") }, { content: content() },
+    ]) {
+      await render({ ...general, ...change });
+      plain();
+    }
+    await render(general);
+    assert.ok(document.querySelector("a"));
+    for (const change of [
+      { visibility: "public" }, { cached: true }, { metadataPending: true }, { archived: true },
+      { viewerMembership: { joined: false } }, { members: [viewer] }, { name: "alerts-endpoint-middleware" },
+    ]) {
+      await changeList(directory.map((ch) => ch.id === sentry.channelId ? { ...ch, ...change } : ch));
+      await render(general);
+      plain();
+    }
+    await changeList(directory);
+    await render(general);
+    assert.ok(document.querySelector("a"));
+    c.scope = "https://other.invalid:" + viewer;
+    c.generation++;
+    await render(general);
+    plain();
+    c.scope = origin + ":" + viewer;
+    c.generation++;
+    await render({ ...alert, authorId: sentry.authorId });
+    plain();
+    assert.equal(matches({ ...alert, content: issue }), false);
+    assert.equal(replies.length, 0);
+    assert.equal(reads.length, 0);
+
+    await changeList(directory.map((ch) => ({ ...ch, readOnly: true })));
+    await render(alert);
+    assert.ok(document.querySelector("article"));
+    assert.equal(document.querySelector("button"), null);
+    await changeList(directory);
+    await render(alert);
+    assert.equal(document.querySelector('[data-host-tone="warning"]')?.textContent, "Needs an owner");
+    await act(async () => present(document.querySelector<HTMLButtonElement>("button[data-host]")).click());
+    assert.deepEqual(replies, [[grafana.channelId, id, "ack", [grafana.authorId]]]);
+    await render({ ...alert, sourceContent: content("Recovered", 2, 0) });
+    assert.equal(document.querySelector('[data-host-tone="success"]')?.textContent, "Recovered");
+    assert.equal(document.querySelector("button"), null);
+    await render({ ...alert, id: "9".repeat(64), threadRootId: id, content: "Incident recovered · api recovered · 0 of 3 firing" });
+    assert.ok(document.querySelector('.el-grafana-update[data-tone="done"]'));
+    await render(endpoint);
+    assert.ok(document.querySelector("a"));
+    await render();
+    assert.deepEqual(reads.map(([filter]) => [filter.authors, filter["#h"]]), [[[grafana.authorId], [grafana.channelId]]]);
+    assert.match(document.body.textContent, /#alerts-grafana/);
+    await changeList(directory.filter((ch) => ch.name === "alerts-sentry"));
+    await render();
+    assert.equal(reads.length, 1, "the queue never reads Sentry");
+    assert.equal(document.querySelector(".queue"), null);
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+  }
 });

@@ -36,8 +36,16 @@ export type QueueEvent = Readonly<{
   tags?: readonly (readonly string[])[];
 }>;
 
+export type Route = Readonly<{
+  name: string;
+  provider: "grafana" | "sentry";
+  pin: string;
+}>;
+
 /** A channel and publisher to check against the pinned hash, for one connected session. */
 export type Candidate = Readonly<{
+  route: Route;
+  sentryHost: string | undefined;
   session: ConnectedSession;
   scope: string;
   generation: number;

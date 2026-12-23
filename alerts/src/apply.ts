@@ -1,11 +1,12 @@
-// The incident card under each verified message, and the Grafana Alerts page with the incident queue. Everything it
+// Cards for verified messages, and the Grafana Alerts page with the incident queue. Everything it
 // draws carries data-el-alerts, the root its styles are scoped to (src/standard.json buzzComponentsRoot, src/styles.ts).
 import type { Context, Conversation, RelaySnapshot } from "@buzz/author";
-import type { ComponentType, CSSProperties } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { allowedIn, connected, isConnected, privateChannels, verified } from "./access";
-import type { Change, PublishedMessage } from "./incident";
-import { incident, limit, priority, queue, statuses } from "./incident";
-import type { ConversationWorkspaceProps } from "./standard/host";
+import type { Change, PublishedMessage, SentryIssue } from "./incident";
+import { alertMessage, limit, priority, queue, statuses } from "./incident";
+import type { ConversationWorkspaceProps, PluginUi } from "./standard/host";
+import { fieldOf } from "./standard/json";
 import { STYLES } from "./styles";
 import type { Binding, ChannelMessage, Connection, ConversationTarget, Incident, QueueView, RelaySession } from "./types";
 
@@ -18,20 +19,37 @@ declare function announceVersion(): void;
  */
 type HostConversationUi = Conversation["ui"] & Readonly<{ Workspace: ComponentType<ConversationWorkspaceProps> }>;
 
+// Buzz added Badge after the vendored SDK (v1.0.21, features/plugin-ui/contract.ts:244).
+type Tone = "neutral" | "success" | "warning" | "danger";
+type AlertUi = Pick<PluginUi, "Button"> & {
+  Badge?: ComponentType<{ tone: Tone; children?: ReactNode }>;
+};
+
+function alertUi(ctx: Context): AlertUi | undefined {
+  try {
+    const ui: unknown = ctx.reflect?.get?.("ui");
+    if (typeof fieldOf(ui, "Button") === "function") return ui as AlertUi;
+  } catch {
+    // Older hosts can still use the plain claim button.
+  }
+}
+
 export function apply(ctx: Context) {
   announceVersion();
   const R = ctx.react,
-    h = R.createElement;
+    h = R.createElement,
+    ui = alertUi(ctx);
   const sheet = document.createElement("style");
   sheet.textContent = STYLES;
   document.head.append(sheet);
   ctx.effect?.(() => () => sheet.remove());
   const useConnection = () => R.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot);
-  // Only retain a verified identity for this session. A root can supply a
-  // candidate when Buzz has not loaded the channel's complete member list.
-  const observed = new WeakMap<RelaySession, Binding>();
+  // Keep each verified publisher in its own channel. A card can supply the
+  // publisher for the queue when Buzz has not loaded the complete roster.
+  const observed = new WeakMap<RelaySession, Map<string, Binding>>();
 
   const allowed = (binding: Binding) => allowedIn(ctx.relay.snapshot(), binding);
+  const canClaim = (binding: Binding) => allowedIn(ctx.relay.snapshot(), binding, "claim");
 
   type BoundProps = { connection: Connection } & (
     | { message?: undefined; item?: undefined }
@@ -42,22 +60,33 @@ export function apply(ctx: Context) {
     const { connection, message } = props;
     const { session, scope, generation } = connection;
     const channels = R.useSyncExternalStore(session.channels.subscribeList, session.channels.list);
-    const [binding, setBinding] = R.useState<Binding | null>();
     const author = message?.authorId,
-      target = message?.channelId;
+      target = message?.channelId,
+      sentryHost = props.item?.kind === "sentry" ? props.item.state.host : undefined,
+      provider = sentryHost ? "sentry" : "grafana";
+    const [binding, setBinding] = R.useState<Binding | null | undefined>(
+      () => target ? observed.get(session)?.get(target) : undefined,
+    );
     R.useEffect(() => {
       session.channels.ensureList?.();
     }, [session]);
     R.useEffect(() => {
       let canceled = false;
       async function resolve() {
-        const prior = observed.get(session);
-        for (const ch of privateChannels(session)) {
+        for (const { ch, route } of privateChannels(session, provider)) {
           if (target && ch.id !== target) continue;
-          const candidates = author ? [author] : (ch.members ?? (prior ? [prior.publisher] : []));
+          const prior = observed.get(session)?.get(ch.id);
+          if (prior && prior.route === route && prior.sentryHost === sentryHost &&
+              (!author || prior.publisher === author) && allowed(prior)) {
+            if (!canceled) setBinding(prior);
+            return;
+          }
+          const candidates = author ? [author] : (ch.members ?? []);
           for (const publisher of candidates) {
             if (canceled) return;
             const candidate = await verified({
+              route,
+              sentryHost,
               session,
               scope,
               generation,
@@ -66,7 +95,9 @@ export function apply(ctx: Context) {
               publisher,
             });
             if (candidate && !canceled && allowed(candidate)) {
-              observed.set(session, candidate);
+              const byChannel = observed.get(session) ?? new Map<string, Binding>();
+              byChannel.set(ch.id, candidate);
+              observed.set(session, byChannel);
               setBinding(candidate);
               return;
             }
@@ -80,10 +111,12 @@ export function apply(ctx: Context) {
       return () => {
         canceled = true;
       };
-    }, [session, scope, generation, channels, target, author]);
+    }, [session, scope, generation, channels, target, author, provider, sentryHost]);
 
     if (
       !binding ||
+      binding.route.provider !== provider ||
+      binding.sentryHost !== sentryHost ||
       !allowed(binding) ||
       (message && (target !== binding.channel || author !== binding.publisher))
     ) {
@@ -96,7 +129,8 @@ export function apply(ctx: Context) {
           : "No verified private incident channel. Check your membership or open a published alert first.",
       );
     }
-    if (!props.message) return h(Queue, { binding });
+    if (!props.message) return h(Queue, { key: binding.channel, binding });
+    if (props.item.kind === "sentry") return h(Issue, { item: props.item.state });
     return props.item.kind === "reply"
       ? h(Update, { item: props.item.state, binding })
       : h(Claim, { key: props.message.id, item: props.item.state, root: props.message.id, binding });
@@ -105,9 +139,32 @@ export function apply(ctx: Context) {
   function Card({ message }: { message: ChannelMessage }) {
     const connection = useConnection();
     if (!isConnected(connection)) return h("div", { "data-el-alerts": "" }, message.content);
-    const item = incident(message);
+    const item = alertMessage(message);
     if (!item) return h("div", { "data-el-alerts": "" }, message.content);
     return h(Bound, { key: connection.scope + ":" + connection.generation, connection, message, item });
+  }
+
+  function AlertCard({ label, title, meta, children }: {
+    label: string;
+    title: string;
+    meta: ReactNode;
+    children?: ReactNode;
+  }) {
+    return h("article", { className: "el-alert-card", "data-el-alerts": "", "aria-label": label },
+      h("div", { className: "meta" }, meta),
+      h("strong", null, title),
+      children);
+  }
+
+  function Issue({ item }: { item: SentryIssue }) {
+    return h(AlertCard, {
+      label: "Sentry issue",
+      title: item.title,
+      meta: h(R.Fragment, null,
+        h("span", null, "Sentry issue"),
+        h("a", { href: item.url, target: "_blank", rel: "noopener noreferrer",
+          "aria-label": "Open in Sentry, " + item.title }, "Open in Sentry")),
+    }, h("div", { className: "detail" }, item.detail));
   }
 
   function useDetail(session: RelaySession, channel: string, detail: string) {
@@ -161,7 +218,7 @@ export function apply(ctx: Context) {
     const [pending, set] = R.useState(false),
       [error, fail] = R.useState("");
     const lock = R.useRef(false);
-    const open = item.status === statuses[0];
+    const open = item.status === statuses[0] && canClaim(binding);
     R.useEffect(() => {
       if (!pending || !open) return;
       const timer = setTimeout(() => {
@@ -173,8 +230,8 @@ export function apply(ctx: Context) {
     }, [pending, open]);
     function ack() {
       if (lock.current || !open) return;
-      if (!allowed(binding)) {
-        fail("Reconnect to private #alerts before claiming.");
+      if (!canClaim(binding)) {
+        fail("Reconnect to private #" + binding.route.name + " before claiming.");
         return;
       }
       lock.current = true;
@@ -187,44 +244,27 @@ export function apply(ctx: Context) {
         fail("Could not send. Try replying ack in the thread.");
       }
     }
-    const color =
-      item.status === "Recovered"
-        ? "var(--text-success)"
-        : item.severity === "critical"
-          ? "var(--text-danger)"
-          : "var(--text-warning)";
-    const style: CSSProperties & Readonly<{ "--signal": string }> = { "--signal": color };
+    const tone: Tone = item.status === "Recovered" ? "success"
+      : item.severity === "critical" ? "danger" : item.severity === "warning" ? "warning" : "neutral";
+    const action = h("span", { className: "claim-label" },
+      pending ? "Awaiting confirmation" : "Acknowledge & take ownership");
     return h(
-      "div",
-      { className: "el-grafana", "data-el-alerts": "", "data-el-plugin": "", "data-el-thread-block": "", style },
-      h(
-        "article",
-        { "aria-label": "Grafana incident" },
-        h(
-          "div",
-          { className: "meta" },
-          h("span", { "data-el-badge": "" }, priority(item.severity)),
-          h("strong", null, item.status),
-        ),
-        h("strong", null, item.title),
-        h("div", { role: "status" }, item.count, " · ", h(Detail, { session, channel, detail: item.detail })),
-        open &&
-          h(
-            "button",
-            {
-              type: "button",
-              "data-el-button": "",
-              "data-el-action": "acknowledge",
-              "data-el-emphasis": "primary",
-              "aria-busy": pending,
-              disabled: pending,
-              onClick: ack,
-            },
-            pending ? "Awaiting confirmation" : "Acknowledge & take ownership",
-          ),
-        open && h("small", null, "On mobile, reply ack in this thread."),
-        open && error && h("span", { role: "alert" }, error),
-      ),
+      AlertCard,
+      {
+        label: "Grafana incident",
+        title: item.title,
+        meta: h(R.Fragment, null,
+          h("span", null, "Grafana · " + priority(item.severity)),
+          typeof ui?.Badge === "function"
+            ? h(ui.Badge, { tone }, item.status)
+            : h("strong", { "data-alert-tone": tone }, item.status)),
+      },
+      h("div", { className: "detail", role: "status" }, item.count, " · ", h(Detail, { session, channel, detail: item.detail })),
+      open && (ui
+        ? h(ui.Button, { type: "button", size: "sm", variant: "prominent", disabled: pending, onClick: ack }, action)
+        : h("button", { type: "button", "aria-busy": pending, disabled: pending, onClick: ack }, action)),
+      open && h("small", null, "On mobile, reply ack in this thread."),
+      open && error && h("span", { role: "alert" }, error),
     );
   }
   function Queue({ binding }: { binding: Binding }) {
@@ -278,7 +318,7 @@ export function apply(ctx: Context) {
         const r = await ctx.navigation.open(target);
         if (r?.status === "failed") throw Error();
       } catch {
-        fail("Open the incident from #alerts below.");
+        fail("Open the incident from #" + binding.route.name + " below.");
       }
     }
     return h(
@@ -295,7 +335,7 @@ export function apply(ctx: Context) {
         !view
           ? "Loading incidents…"
           : view.failed
-            ? "Queue unavailable. Check #alerts and Slack."
+            ? "Queue unavailable. Check #" + binding.route.name + "."
             : statuses.map((status, i) => {
                 const rows = view.items.filter((x) => x.status === status);
                 if (i !== 2) rows.sort((a, b) => priority(a.severity).localeCompare(priority(b.severity)));
@@ -323,7 +363,7 @@ export function apply(ctx: Context) {
           null,
           view?.partial
             ? "Partial history. Older incidents may be missing."
-            : "Recent Buzz history · Slack continues in parallel.",
+            : "Recent Buzz history · #" + binding.route.name,
         ),
         error && h("div", { role: "alert" }, error),
       ),
@@ -332,7 +372,7 @@ export function apply(ctx: Context) {
         id: "el-alerts",
         scope,
         session,
-        label: "alerts",
+        label: binding.route.name,
         target: { channelId: channel },
       }),
     );
@@ -346,14 +386,17 @@ export function apply(ctx: Context) {
 
   ctx.conversation.registerMessage({
     id: "grafana",
-    title: "Grafana incident",
+    title: "Grafana incidents and Sentry issues",
     component: Card,
     // Buzz calls matches synchronously. Bound keeps the ordinary text until
     // Web Crypto verifies the exact publisher, channel and community.
     matches(message) {
       const c = ctx.relay.snapshot();
-      if (!connected(c) || !incident(message)) return false;
-      return privateChannels(c.session).some((ch) => ch.id === message.channelId);
+      if (!isConnected(c)) return false;
+      const item = alertMessage(message);
+      if (!item) return false;
+      return privateChannels(c.session, item.kind === "sentry" ? "sentry" : "grafana")
+        .some(({ ch }) => ch.id === message.channelId && (!ch.members || ch.members.includes(message.authorId)));
     },
   });
   ctx.pages.register({ id: "alerts", title: "Grafana Alerts", layout: "workspace", component: Page });

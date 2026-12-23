@@ -2,22 +2,27 @@
 
 ## What it does
 
-Grafana Alerts shows the team's Grafana incidents in Buzz and lets you claim one. A publisher posts each incident to a
-private `#alerts` channel as a six-line root and edits it as the incident changes. The plugin draws
-the current state on the incident card. Publisher replies show the change and the number still firing. Both one-line updates and earlier
-six-line replies render as compact rows. The owner appears on the root. The final reply marks the incident recovered. The Grafana
-Alerts page lists the newest version of each incident thread with the channel beside it.
+Grafana Alerts draws incident and issue cards in private Buzz channels. It checks your current membership and
+verifies the community, channel and publisher together before showing a card. For Sentry it also verifies the
+issue link's hostname. Other messages stay readable as text.
 
-Nothing is shown or sent until the plugin has checked where the incident comes from: the community, the channel and
-the publisher must hash to the one pinned in the plugin, and you must be a member of that private channel. Any other
-message stays an ordinary message.
+- In `#alerts-grafana` and the original `#alerts`, a Grafana card shows severity, status, the number of alerts
+  firing and the latest change. Edits update the card. Thread replies show ownership, changes and recovery.
+- In `#alerts-sentry` and `#alerts-endpoint-middleware`, a Sentry card shows the issue title and details.
+  **Open in Sentry** takes you to the original issue. These cards are read-only.
 
 ## How to use it
 
-Open the Grafana Alerts page, or open the private `#alerts` channel. An incident that needs an owner has an
-**Acknowledge & take ownership** button: it replies `ack` in the incident's thread, and the publisher's next update
-names you as its owner. On mobile, reply `ack` in the thread yourself. Select an incident in the page's list to open
-its thread beside its root in the channel.
+Install **Grafana Alerts** under **Optional** in EL Hub and enable it in Buzz. You need access to the private
+channel whose alerts you want to see.
+
+Select **Acknowledge & take ownership** on an unclaimed Grafana incident to reply `ack` in its thread. Wait for
+the publisher to confirm ownership. On mobile, reply `ack` in the thread yourself. Read-only viewers see the
+incident without the claim action.
+
+The Grafana Alerts page lists the newest update for each incident thread. It uses `#alerts-grafana` when
+verified and falls back to the original `#alerts`. Select an incident to open its thread. Sentry issues stay
+in their own channels.
 
 ## Settings
 
@@ -25,20 +30,15 @@ None.
 
 ## Access it asks for
 
-The manifest asks for no network, files or other host access. The plugin uses these Buzz services
-(`inject` in `src/index.ts`):
-
-- `react`: to draw the card and the page.
-- `relay`: to read the `#alerts` channel, its members and the incident threads, and to send the `ack` reply.
-- `conversation`: to draw incident messages as cards, and the channel beside the page's list.
-- `pages`: to add the Grafana Alerts page.
-- `navigation`: to open an incident's thread.
+The plugin requests no additional network, file or credential access. It uses Buzz's `react`, `conversation`
+and optional `ui` services to draw cards and controls. It uses `relay` to check channel membership, read
+Grafana incident history and send a claim, `pages` for the queue and `navigation` to open a thread.
 
 ## What it stores and shares
 
-It stores nothing of its own on this device; at start it records its version under
-`enrichlayer.plugin-version:enrichlayer.alerts`, which EL Hub reads. It sends one thing: the `ack` reply when you
-claim an incident, a Buzz message in that incident's thread, which the channel's members and the publisher see.
+The plugin records its version under `enrichlayer.plugin-version:enrichlayer.alerts` for EL Hub. It keeps
+verified channel information in memory for the current session. It sends only the `ack` reply when you choose
+to claim a Grafana incident. Rendering a card never reposts an alert or fetches an issue from Sentry.
 
 ## Development
 
@@ -52,9 +52,12 @@ repository:
 
 `npm run export -- alerts <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.
 
+The route pins in `src/access.ts` bind each publisher to one channel. Use the documented field order there
+when a publisher changes. Keep real messages, channel IDs and publisher keys out of test fixtures.
+`test/fixtures.ts` substitutes fictitious pins in the built plugin for the rendering and access tests.
+
 ## Standard files
 
-`src/standard/` is a copy of the repository's standard (`shared/standard/`), written by `npm run sync`: edit the
-source there, never the copy. This plugin carries the core files and the optional `buzz-components` module, listed
-in `src/standard.json`: the shared component styles its card and page use, scoped to Grafana Alerts' own root,
-`[data-el-alerts]` (`buzzComponentsRoot`), so they style none of another plugin's elements.
+`src/standard/` is a copy of the repository's standard (`shared/standard/`). Edit the source there and run
+`npm run sync`. This plugin uses the core files and the optional `buzz-components` module for the queue page.
+Conversation cards use Buzz's controls and core tokens. Styles are scoped to `[data-el-alerts]`.
