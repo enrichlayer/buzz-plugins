@@ -74,7 +74,7 @@ which checks apply there is unverified.
 | 6 | coding | 9 | `["h",ch]`, `["e",root,"","reply"]`, `["t",plan]` or none, `["d",key]` | `coding/src/coding-question.ts:185`, `coding/src/plan.ts:265` (agent tool) | `client.publish`, agent key | if checked like `validation.rs:333`: one `reply` reference passes | unverified path; tags pass the desktop rule |
 | 7 | coding | 40003 | `["h",ch]`, `["e",id]`, `imeta` | `coding/src/plan.ts:290` (agent tool) | `client.publish`, agent key | if checked like `validation.rs:305`: tags h, e, emoji, client-id, imeta, thread-title only; one 2-item e | unverified path; tags pass the desktop rule |
 | 8 | coding | 9 | built by Buzz (reply) | `coding/src/legacy-choice.ts:171`, `coding/src/evidence-views.ts:129` | `session.messages.reply` (`src/features/relay/messages.ts:817`, 10 positional parameters; Coding passes the 9th, `mediaTargetUrl`) | `validation.rs:280` `valid_message_template` | Passes (Buzz's shape) |
-| 9 | alerts | 9 | built by Buzz, content `ack` | `alerts/src/apply.ts:183` | `messages.reply` (`messages.ts:817`) | `validation.rs:280` | Passes |
+| 9 | alerts | 9 | built by Buzz, content `ack` | `alerts/src/apply.ts:240` | `messages.reply` (`messages.ts:817`) | `validation.rs:280` | Passes |
 | 10 | annotations | 9 | built by Buzz (reply) | `annotations/src/observer.ts:246` | `messages.reply` | `validation.rs:280` | Passes |
 | 11 | standups | 9 / 40003 | built by Buzz | `standups/src/apply.ts:199-200` | `messages.send` (`messages.ts:634`), `messages.edit` (:874) | `validation.rs:280`, 40003 arm :305 | Passes |
 | 12 | hub | 9 | built by Buzz | `hub/src/readiness-view.ts:74` (Setup report, a person's click) | `messages.send` | `validation.rs:280` | Passes |
@@ -96,7 +96,7 @@ Reads go through `session.read` (`src/features/relay/session.ts:4185`), `session
 
 | Plugin | Kinds | Filters | Our file | Where Buzz defines the kind |
 | --- | --- | --- | --- | --- |
-| alerts | 9, 40003, 5 | authors, `#h` | `alerts/src/apply.ts:242` | `src/features/relay/channel-kinds.ts:3` |
+| alerts | 9, 40003, 5 | authors, `#h` | `alerts/src/apply.ts:282` | `src/features/relay/channel-kinds.ts:3` |
 | annotations | 9, 40002 | `#h` | `annotations/src/observer.ts:229` | `channel-kinds.ts:3` |
 | coding | 9, 45010 | `#h`, `#e`, `#d`, `#t`, `#type`, `artifact` current/history, `consistency: "strong"` | `coding/src/watch.ts:28-87`, `decision-feed.ts:33-64`, `questions-buzz.ts:45-208`, `plan-views.ts:216`, `coding-question.ts:68-82` (agent `client.query`) | `channel-kinds.ts:3`; 45010 `validation.rs:177` |
 | deck | 9, 40002, 40008 | `#h`, ids | `deck/src/work-threads.ts:170,189` | `src/features/relay/channel-activity.ts:5` |
@@ -161,7 +161,7 @@ navigation conversation`; standups `react conversation pages relay navigation ho
 | sidebarSections | `registerCard` (`reflect.get`) | standups (`standups/src/sidebar.ts:58`) | `src/features/channel-navigation/sidebar-sections-service.ts:137`, provided :195 |
 | pluginInstaller | `requestInstall`, `getInstallationStatus`, `getInstallationSource`, `subscribeInstallationStatus`, `sources`, `updates.refresh/subscribe` (`reflect.get`) | hub | `src/plugins/installer.ts:69`, `:80`, `:91`, `:102`, `:67`, `:109`; provided :876 |
 | communityReader | `snapshot` (`reflect.get`) | provision (`provision/src/apply.ts:72`) | `src/app/services.ts:182` |
-| ui | `Button`, `Input`, `Field`, `Switch`, `Dialog`, `Menu` (`reflect.get("ui")`) | Button: enrich hub linear standups unfurl; Field: enrich linear; Input, Dialog: enrich; Switch: linear; Menu: hub | `src/features/plugin-ui/service.tsx:382-398`; provided `src/app/services.ts:201` |
+| ui | `Button`, `Input`, `Field`, `Switch`, `Dialog`, `Menu`, `Badge` (`reflect.get("ui")`) | Button: alerts enrich hub linear standups unfurl; Badge: alerts; Field: enrich linear; Input, Dialog: enrich; Switch: linear; Menu: hub | `src/features/plugin-ui/service.tsx:382-398`, `:410` (Badge on v1.0.21); provided `src/app/services.ts:201` |
 | ui | `Workspace`, `Markdown`, `SmallCard` read from the `ui` object | enrich review standups unfurl | not in `plugin-ui/service.tsx` controls at v1.0.19: the plugins fall back to `conversation.ui` / `panels.ui` (unverified for each call) |
 
 ## 4. Buzz internals plugins lean on (not API)

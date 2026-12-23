@@ -2,12 +2,13 @@
   "id": "enrichlayer.alerts",
   "name": "Grafana Alerts",
   "apiVersion": 1,
-  "description": "View incidents in a verified private channel and claim one with a Buzz thread reply.",
+  "description": "View Grafana incidents and Sentry issues as cards in verified private channels. Claim a Grafana incident with a Buzz thread reply or open an issue in Sentry.",
   "discovery": {
     "category": "developer-tools-and-integrations",
     "tags": [
       "alerts",
-      "grafana"
+      "grafana",
+      "sentry"
     ]
   },
   "updates": {

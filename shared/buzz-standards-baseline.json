@@ -11,7 +11,7 @@
         "font: system-ui": 1
       },
       "host-controls": {
-        "<button>": 2
+        "<button>": 1
       },
       "tokens": {
         "--accent-10": 2,
@@ -21,7 +21,7 @@
         "--accent-7": 1,
         "--accent-9": 5,
         "--accent-contrast": 4,
-        "--border": 11,
+        "--border": 10,
         "--component-button-primary-bg": 3,
         "--component-button-primary-fg": 1,
         "--component-button-primary-hover": 2,
@@ -35,11 +35,9 @@
         "--neutral-1": 1,
         "--neutral-11": 5,
         "--neutral-12": 7,
-        "--neutral-2": 4,
+        "--neutral-2": 3,
         "--neutral-3": 1,
-        "--neutral-4": 2,
-        "--signal": 2,
-        "defines --signal": 1
+        "--neutral-4": 2
       }
     },
     "annotations": {

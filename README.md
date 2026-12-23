@@ -541,7 +541,7 @@ Use **Update and reload** for a folder install.
 | Plugin | Folder | What to try | Access and prerequisites |
 | --- | --- | --- | --- |
 | **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
-| **Grafana Alerts** | [`alerts`](alerts) | Optional incident queue and acknowledgement cards. | Requires private channel membership. Reads incidents in Buzz and sends a thread reply as you when clicked. |
+| **Grafana Alerts** | [`alerts`](alerts) | Grafana incident cards and queue, plus Sentry issue cards. | Requires private channel membership. Claiming a Grafana incident sends a thread reply as you. |
 | **Enrich Layer** | [`enrich`](enrich) | Optional. Look up a person by profile URL or work email, or a company by website, with your own Enrich Layer API key; keeps a history of lookups and lets your Buzz agent enrich contacts. Maintained in [its own repository](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin). | Network access to `https://api.enrichlayer.com` only. The key and your history stay on this Mac; each lookup is shared with your Buzz community. |
 | **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | Runs the read-only enrichlayer-standups helper for Vertical Int. |
 | **el-unfurl** | [`unfurl`](unfurl) | How links read in conversations: cards for X posts and YouTube videos, and short names for Linear, Intercom and GitLab links. Web page cards are Buzz's own. | Opening a conversation with a link makes Buzz fetch that page's title and image from the site, without cookies; the site (or X) sees your IP address. Review the [three HTTPS origins, the public page and image reads and the optional local helper](unfurl/manifest.json); the helper previews links behind a sign-in only for a person who [installs and configures it](unfurl/README.md#authenticated-unfurl-brokers-optional-for-internalsso-links). |
@@ -766,10 +766,11 @@ the plugin. Search Buzz for **Grafana Alerts** to see incidents needing an owner
 Open a thread and choose **Acknowledge & take ownership**, then wait for the
 publisher to confirm. On mobile, reply `ack` directly to the incident.
 
-Access depends on existing membership in the configured private channel.
-The plugin verifies the community, channel and publisher together on this
-device. It declares no additional host, network or credential access.
-The queue covers recent Buzz history. Slack continues in parallel.
+Grafana cards appear in the dedicated Grafana channel and the original alerts channel.
+Sentry cards in the general and endpoint alerts channels link to the original issue.
+The plugin verifies your private channel membership, the community, channel and
+publisher, and the Sentry hostname for issue links. It needs no additional host,
+network or credential access. See [Grafana Alerts](alerts/README.md) for details.
 
 ### Enrich Layer
 

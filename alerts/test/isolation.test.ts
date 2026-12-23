@@ -3,14 +3,12 @@
 // not even the same markup another plugin would draw with the same data-el-* markers and classes.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import type { Context } from "@buzz/author";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
-import type { Plugin } from "./plugin.ts";
+import { apply, channel, id, issue, origin, publisher, sentry, viewer } from "./fixtures.ts";
 
 /** What the test reads of what apply registers: a message card's or the page's component. */
 type Rendered = Readonly<{ component: ComponentType<{ message?: object }> }>;
@@ -24,11 +22,6 @@ function present<T>(value: T | null | undefined): T {
   return value;
 }
 
-const viewer = "1".repeat(64),
-  publisher = "2".repeat(64),
-  id = "3".repeat(64);
-const origin = "https://example.invalid",
-  channel = "fixture-channel";
 function content(status = "Needs an owner", version = 1, count = 3) {
   return [
     "Grafana · warning · " + status,
@@ -43,21 +36,16 @@ const message = { channelId: channel, authorId: publisher, id, content: content(
 const update = { ...message, id: "4".repeat(64), threadRootId: id, content: "docs-01 recovered · 2 of 3 firing" };
 const event = { kind: 9, pubkey: publisher, id, tags: [["h", channel]], content: content(), created_at: 1 };
 
-// The shipped plugin with a fictitious pin, as in plugin.test.ts. Keep real channel data out of fixtures.
-const source = readFileSync(new URL("../plugin.js", import.meta.url), "utf8");
-const pin = createHash("sha256").update(JSON.stringify([origin, channel, publisher])).digest("hex");
-const { apply }: Plugin = await import(
-  "data:text/javascript;base64," +
-    Buffer.from(source.replace(/const BINDING = "[a-f0-9]{64}"/, 'const BINDING = "' + pin + '"')).toString("base64")
-);
-
 /** { sheet, states }: the stylesheet apply inserts and the markup of each state Alerts draws. */
 async function drawn() {
   const dom = new JSDOM("<main></main>");
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   const subscribe = () => () => {},
     profiles = new Map<string, unknown>();
-  const list = { channels: [{ id: channel, name: "alerts", visibility: "private", members: [viewer, publisher] }] };
+  const list = { channels: [
+    { id: channel, name: "alerts", visibility: "private", members: [viewer, publisher] },
+    { id: sentry.channelId, name: "alerts-sentry", visibility: "private", members: [viewer, sentry.authorId] },
+  ] };
   const c = {
     status: "ready",
     scope: origin + ":" + viewer,
@@ -83,7 +71,7 @@ async function drawn() {
   const root = createRoot(main);
   const states: string[] = [];
   const render = async (entry: Rendered | undefined, m?: object) => {
-    await act(() => root.render(React.createElement(present(entry).component, { message: m })));
+    await act(async () => root.render(React.createElement(present(entry).component, { message: m })));
     // Drain the effect and the asynchronous digest before reading the DOM.
     for (let i = 0; i < 5; i++) await act(() => new Promise((r) => setTimeout(r, 10)));
     states.push(main.innerHTML);
@@ -95,6 +83,7 @@ async function drawn() {
     states.push(main.innerHTML);
     await render(card, { ...message, sourceContent: content("In progress", 2, 2) });
     await render(card, update);
+    await render(card, { ...sentry, id, content: issue });
     await render(page);
     c.scope = "https://other.invalid:" + viewer;
     await render(page);
@@ -109,7 +98,7 @@ async function drawn() {
 
 test("everything Alerts draws sits under its own root, [data-el-alerts]", async () => {
   const { states } = await drawn();
-  assert.equal(states.length, 8);
+  assert.equal(states.length, 9);
   for (const html of states) {
     const { document } = new JSDOM(`<main>${html}</main>`).window;
     const top = [...present(document.querySelector("main")).children];

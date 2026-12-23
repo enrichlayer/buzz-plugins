@@ -1,8 +1,59 @@
-// The incident card and queue, over the shared component styles. Every rule matches only inside Alerts' own root,
-// [data-el-alerts] (its copy of the shared styles is scoped to it by npm run sync; :where adds no specificity).
+// The queue still uses the shared page styles. Conversation cards follow Buzz 1.0.21's
+// ForwardedMessage.module.css .card and LinkPreviews.module.css .setup, using only core roles.
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 
 const css = `
+.el-alert-card:where([data-el-alerts]) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2, .5rem);
+  width: 32.5rem;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: var(--space-3, .75rem);
+  border: 1px solid var(--border-standard, #e8e8e8);
+  border-radius: var(--radius-container, 1rem);
+  background: var(--surface-panel, #fff);
+  color: var(--text-standard, #0f0f0f);
+  font: inherit;
+  font-size: var(--text-body-sm, .875rem);
+  line-height: var(--text-body-sm--line-height, 1.4285714285714286);
+  overflow-wrap: anywhere;
+}
+.el-alert-card:where([data-el-alerts]) > * { min-width: 0; max-width: 100%; }
+.el-alert-card:where([data-el-alerts]) strong { font-weight: 500; }
+.el-alert-card:where([data-el-alerts]) .meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2, .5rem);
+  width: 100%;
+}
+.el-alert-card:where([data-el-alerts]) .meta,
+.el-alert-card:where([data-el-alerts]) small {
+  font-size: var(--text-caption, .75rem);
+  line-height: var(--text-caption--line-height, 1.3333333333333333);
+  color: var(--text-subtle, #525252);
+}
+.el-alert-card:where([data-el-alerts]) .detail { color: var(--text-subtle, #525252); }
+.el-alert-card:where([data-el-alerts]) .claim-label { white-space: normal; overflow-wrap: anywhere; }
+.el-alert-card:where([data-el-alerts]) a {
+  color: var(--text-link, #0f0f0f);
+  text-decoration: underline;
+  text-underline-offset: var(--space-half, .125rem);
+}
+.el-alert-card:where([data-el-alerts]) a:focus-visible {
+  outline: 2px solid var(--border-focus, #000);
+  outline-offset: var(--space-half, .125rem);
+}
+.el-alert-card:where([data-el-alerts]) [data-alert-tone=danger],
+.el-alert-card:where([data-el-alerts]) [role=alert] { color: var(--text-danger, #a9252c); }
+.el-alert-card:where([data-el-alerts]) [data-alert-tone=warning] { color: var(--text-warning, #4f3422); }
+.el-alert-card:where([data-el-alerts]) [data-alert-tone=success] { color: var(--text-success, #1e6a49); }
+
 .el-grafana-update:where([data-el-alerts]) {
   --el-event: var(--text-subtle);
   display: flex;
@@ -49,9 +100,6 @@ const css = `
 .el-grafana-update:where([data-el-alerts])[data-tone=done] .event-count { color: var(--text-success); }
 
 .el-grafana:where([data-el-alerts]){color:var(--neutral-12);font:400 .875rem/1.5 var(--font-inter,system-ui);overflow-wrap:anywhere;min-width:0}
-.el-grafana:where([data-el-alerts]) article{background:var(--neutral-2);border:1px solid var(--border);border-left:3px solid var(--signal);padding:1rem;display:grid;gap:.65rem}
-.el-grafana:where([data-el-alerts]) .meta{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
-.el-grafana:where([data-el-alerts]) [data-el-badge]{color:var(--signal);border-color:currentColor}
 .el-grafana:where([data-el-alerts]) small{color:var(--neutral-11);font-size:.8rem}
 .el-grafana:where([data-el-alerts]) button{text-align:left;justify-self:start}
 .el-grafana:where([data-el-alerts]) .queue{padding:1rem;max-height:38vh;overflow:auto;border-bottom:1px solid var(--border)}
