@@ -182,3 +182,37 @@ test("Linear renders wide Markdown tables in descriptions and comments without i
   assert.ok(comments.querySelector("hr"));
   assert.deepEqual([...comments.querySelectorAll('li [role="img"]')].map(marker => marker.getAttribute("aria-label")), ["Completed", "Incomplete"]);
 });
+
+test("issue links keep Buzz's small rail slot from the first frame through lookup and workspace mismatch", async t => {
+  type Renderer = Drawn & { order: number; rail: boolean; sizes(): object; matches(url: string): boolean };
+  const previews: Renderer[] = [];
+  const frames: { loading: boolean; title: string; caption: string; open(): boolean; dismiss(): Promise<void> }[] = [];
+  const p = harness(t, { conversation: {
+    ui: { SmallCard(props: typeof frames[number]) {
+      frames.push(props);
+      return h("article", null, props.title, props.caption);
+    } },
+    registerLinkPreview(value: Renderer) { previews.push(value); },
+  } });
+  const renderer = present(previews[0]);
+  const url = "https://linear.app/el/issue/FE-2451/example";
+  assert.ok(renderer.order < 0 && renderer.rail && renderer.matches(url));
+  assert.deepEqual(renderer.sizes(), { small: true, prefer: "small" });
+  assert.equal(renderer.matches("https://linear.app/el/project/FE-2451"), false);
+  const dismiss = async () => {};
+  const props = { url, open: () => true, dismiss };
+  await p.render(h(renderer.component, props));
+  assert.equal(frames.length, 0, "no draft lookup");
+  await p.render(h(renderer.component, { ...props, messageId: "m1" }));
+  assert.equal(present(frames[0]).loading, true);
+  const loaded = present(frames.at(-1));
+  assert.equal(loaded.loading, false);
+  assert.equal(loaded.title, "Preview of FE-2451");
+  assert.equal(loaded.caption, "FE-2451 · Todo");
+  assert.equal(loaded.dismiss, dismiss);
+  assert.equal(loaded.open(), true);
+  const card = present(document.querySelector("article"));
+  await p.render(h(renderer.component, { ...props, messageId: "m2", url: url.replace("/el/", "/other/") }));
+  assert.equal(document.querySelector("article"), card);
+  assert.equal(card.textContent, "FE-2451Linear");
+});

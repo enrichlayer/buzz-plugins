@@ -10946,7 +10946,18 @@ function acquirePreview(rt, id, revision) {
 	entry.users++;
 	return entry;
 }
-/** Shares IssuePreview with Standups while this activation runs. */
+function quietHere({ ctx }) {
+	try {
+		const target = ctx.navigation?.snapshot?.().entry.target;
+		if (target?.kind !== "conversation") return false;
+		const channels = ctx.relay?.snapshot?.()?.session.channels;
+		const name = (channels?.get?.(target.channelId) ?? channels?.list?.().channels.find((c) => c.id === target.channelId))?.name;
+		const names = fieldOf(fieldOf(readStoredJson("enrichlayer.team-defaults.v1"), "linear"), "quietChannels");
+		return !!name && Array.isArray(names) && names.includes(name);
+	} catch {
+		return false;
+	}
+}
 function registerPreviews(rt) {
 	const { ctx, React, h, auth } = rt;
 	const { useEffect, useState } = React;
@@ -10954,7 +10965,7 @@ function registerPreviews(rt) {
 		rt.keyListeners.add(listener);
 		return () => rt.keyListeners.delete(listener);
 	};
-	function IssuePreview({ id, workspaces, open }) {
+	function useIssue(id, workspaces) {
 		const revision = React.useSyncExternalStore(subscribePreviewKey, () => auth.revision);
 		const [result, setResult] = useState(null);
 		useEffect(() => {
@@ -10973,9 +10984,68 @@ function registerPreviews(rt) {
 				entry.users--;
 			};
 		}, [id, revision]);
-		const issue = result?.id === id && result.revision === revision ? result.issue : null;
+		const current = result?.id === id && result.revision === revision ? result : null;
+		const issue = current?.issue;
 		const target = linearIssueReferenceFromUrl(issue?.url);
-		if (!target || !issue || target.id !== id || issue.identifier?.toUpperCase() !== id || !issue.title || !(workspaces.includes(null) || workspaces.includes(target.workspace))) return null;
+		return {
+			issue: target && issue && target.id === id && issue.identifier?.toUpperCase() === id && issue.title && (workspaces.includes(null) || workspaces.includes(target.workspace)) ? issue : null,
+			loading: !!auth.key && !current
+		};
+	}
+	const native = fieldOf(ctx.conversation?.ui, "SmallCard");
+	if (typeof native === "function" && ctx.conversation?.registerLinkPreview) {
+		const SmallCard = native;
+		const icon = h("svg", {
+			viewBox: "0 0 24 24",
+			width: 20,
+			height: 20,
+			fill: "currentColor",
+			"aria-hidden": true
+		}, h("path", {
+			d: LINK_MARKS.linear,
+			fillRule: "evenodd"
+		}));
+		function CompactIssue({ id, workspace, url, open, dismiss }) {
+			const { issue, loading } = useIssue(id, [workspace]);
+			const caption = issue ? [
+				id,
+				issue.state?.name,
+				issue.assignee?.displayName
+			].filter(Boolean).join(" · ") : "Linear";
+			return h(SmallCard, {
+				url,
+				open: () => open?.() === true,
+				dismiss,
+				icon,
+				loading,
+				title: issue?.title ?? id,
+				caption
+			});
+		}
+		ctx.conversation.registerLinkPreview({
+			id: "issue",
+			title: "Linear issues",
+			order: -1,
+			rail: true,
+			sizes: () => ({
+				small: true,
+				prefer: "small"
+			}),
+			matches: (url) => !!linearIssueReferenceFromUrl(url),
+			component(props) {
+				const ref = linearIssueReferenceFromUrl(props.url);
+				if (!props.messageId || !ref?.workspace || quietHere(rt)) return null;
+				return h(CompactIssue, {
+					...props,
+					id: ref.id,
+					workspace: ref.workspace
+				});
+			}
+		});
+	}
+	function IssuePreview({ id, workspaces, open }) {
+		const { issue } = useIssue(id, workspaces);
+		if (!issue) return null;
 		return h("a", {
 			href: issue.url,
 			target: "_blank",

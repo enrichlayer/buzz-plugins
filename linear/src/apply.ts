@@ -54,7 +54,7 @@ export function apply(ctx: HostContext): void {
   const LinearPage = createLinearPage(rt, panels, { controls, keyForm, issueDetail, issueList, issueBoard, forYou, askAgent, sprint });
 
   registerPreviews(rt);
-  // Linear draws no card under a message any more: what earlier versions stored for those cards is dropped.
+  // Buzz handles rail dismissal. Retire the old stacked cards’ per-device settings.
   try {
     for (const key of ["enrichlayer.linear.hidden-previews.v1", "enrichlayer.linear.quiet-channels.v1"]) globalThis.localStorage?.removeItem(key);
   } catch {

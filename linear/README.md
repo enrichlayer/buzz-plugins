@@ -14,7 +14,7 @@ like a Linear link, though a right click shows your system's link menu rather th
 left as they are. In a standup card the Standups plugin links the same keys, with your workspace's name and team keys,
 which this plugin shares with it.
 
-Linear draws no card under a message: an issue link or key opens the issue beside the conversation. In a standup card
+Written issue links use Buzz’s fixed small preview slot for the title, issue key, status and assignee. A typed key stays inline. Both open the issue beside the conversation. In a standup card
 the Standups plugin still draws an issue's preview, with the component this plugin shares with it.
 
 If you are a member of a sprint track (a Linear team the plugin names as one, first **Growth Sprint**, `GSP`), the

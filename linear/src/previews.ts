@@ -1,5 +1,9 @@
-// The issue preview Standups borrows through its window slot (standard/shared-slots.ts: PREVIEW_KEY). Linear draws no
-// card under a message itself: an issue link or key opens the issue panel beside the conversation.
+// Buzz's fixed message rail and Standups share one authenticated issue read.
+import type { ComponentType, ReactNode } from "react";
+import type { LinkPreviewProps, LinkPreviewRenderer } from "./standard/host";
+import { fieldOf } from "./standard/json";
+import { LINK_MARKS } from "./standard/link-marks";
+import { readStoredJson } from "./standard/storage";
 import { QUERIES } from "./queries";
 import type { LinearRuntime, PreviewEntry } from "./runtime";
 import { readLinear } from "./runtime";
@@ -47,7 +51,26 @@ function acquirePreview(rt: LinearRuntime, id: string, revision: number) {
   return entry;
 }
 
-/** Shares IssuePreview with Standups while this activation runs. */
+// Buzz 1.0.21 features/messages/SmallCard.tsx and LinkPreviewProps.dismiss.
+type RailProps = LinkPreviewProps & { dismiss?: (() => Promise<void>) | undefined };
+type SmallCardProps = {
+  url: string; open(): boolean; dismiss: RailProps["dismiss"]; title: string; caption: string;
+  icon: ReactNode; loading: boolean;
+};
+
+function quietHere({ ctx }: LinearRuntime): boolean {
+  try {
+    const target = ctx.navigation?.snapshot?.().entry.target;
+    if (target?.kind !== "conversation") return false;
+    const channels = ctx.relay?.snapshot?.()?.session.channels;
+    const name = (channels?.get?.(target.channelId) ?? channels?.list?.().channels.find(c => c.id === target.channelId))?.name;
+    const names = fieldOf(fieldOf(readStoredJson("enrichlayer.team-defaults.v1"), "linear"), "quietChannels");
+    return !!name && Array.isArray(names) && names.includes(name);
+  } catch {
+    return false;
+  }
+}
+
 export function registerPreviews(rt: LinearRuntime): void {
   const { ctx, React, h, auth } = rt;
   const { useEffect, useState } = React;
@@ -57,7 +80,7 @@ export function registerPreviews(rt: LinearRuntime): void {
     return () => rt.keyListeners.delete(listener);
   };
 
-  function IssuePreview({ id, workspaces, open }: IssuePreviewProps) {
+  function useIssue(id: string, workspaces: (string | null)[]) {
     const revision = React.useSyncExternalStore(subscribePreviewKey, () => auth.revision);
     const [result, setResult] = useState<{ id: string; revision: number; issue: IssuePreviewData | null } | null>(null);
     useEffect(() => {
@@ -67,11 +90,42 @@ export function registerPreviews(rt: LinearRuntime): void {
       entry.result?.then(issue => { if (mounted) setResult({ id, revision, issue }); }); // acquirePreview sets result: ?. only tells TypeScript so
       return () => { mounted = false; entry.users--; };
     }, [id, revision]);
-    const issue = result?.id === id && result.revision === revision ? result.issue : null;
+    const current = result?.id === id && result.revision === revision ? result : null;
+    const issue = current?.issue;
     const target = linearIssueReferenceFromUrl(issue?.url);
-    // No issue has no target (its url is undefined): !issue only tells TypeScript so.
-    if (!target || !issue || target.id !== id || issue.identifier?.toUpperCase() !== id || !issue.title ||
-        !(workspaces.includes(null) || workspaces.includes(target.workspace))) return null;
+    const valid = target && issue && target.id === id && issue.identifier?.toUpperCase() === id && issue.title &&
+      (workspaces.includes(null) || workspaces.includes(target.workspace));
+    return { issue: valid ? issue : null, loading: !!auth.key && !current };
+  }
+
+  // Win ahead of el-unfurl's order-0 sign-in-page suppressor. Reserve the same small
+  // slot even on a failed read, a missing key or a link to a different workspace.
+  const native = fieldOf(ctx.conversation?.ui, "SmallCard");
+  if (typeof native === "function" && ctx.conversation?.registerLinkPreview) {
+    const SmallCard = native as ComponentType<SmallCardProps>;
+    const icon = h("svg", { viewBox: "0 0 24 24", width: 20, height: 20, fill: "currentColor", "aria-hidden": true },
+      h("path", { d: LINK_MARKS.linear, fillRule: "evenodd" }));
+    function CompactIssue({ id, workspace, url, open, dismiss }: RailProps & { id: string; workspace: string }) {
+      const { issue, loading } = useIssue(id, [workspace]);
+      const caption = issue ? [id, issue.state?.name, issue.assignee?.displayName].filter(Boolean).join(" · ") : "Linear";
+      return h(SmallCard, { url, open: () => open?.() === true, dismiss, icon, loading, title: issue?.title ?? id, caption });
+    }
+    const renderer: LinkPreviewRenderer & { rail: true; sizes(): { small: true; prefer: "small" } } = {
+      id: "issue", title: "Linear issues", order: -1, rail: true,
+      sizes: () => ({ small: true, prefer: "small" }),
+      matches: url => !!linearIssueReferenceFromUrl(url),
+      component(props: RailProps) {
+        const ref = linearIssueReferenceFromUrl(props.url);
+        if (!props.messageId || !ref?.workspace || quietHere(rt)) return null;
+        return h(CompactIssue, { ...props, id: ref.id, workspace: ref.workspace });
+      },
+    };
+    ctx.conversation.registerLinkPreview(renderer);
+  }
+
+  function IssuePreview({ id, workspaces, open }: IssuePreviewProps) {
+    const { issue } = useIssue(id, workspaces);
+    if (!issue) return null;
     const card = h("a", {
       href: issue.url, target: "_blank", rel: "noopener noreferrer", "data-el-linear-preview": "",
       onClick: event => {

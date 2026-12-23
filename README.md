@@ -784,7 +784,7 @@ Team defaults: on every start EL Hub stores the team's settings for other plugin
 announces them with an `enrichlayer.team-defaults` window event. The team shares its lookup list (lookups only, no
 prompts or chats), and the team's agent lookups need no confirmation. Enrich Layer 1.8.0 and later applies them only
 while a person has not changed those settings themselves. For el-unfurl, `quietChannels` names the channels where it
-draws no link preview cards unless a person turns them back on there. Linear 1.16.0 and later draws no card under a message and reads none of it.
+draws no link preview cards unless a person turns them back on there. Linear uses its own quietChannels list to skip compact issue cards in those channels.
 
 ### Daily standups
 
