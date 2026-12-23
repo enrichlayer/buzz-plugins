@@ -33,7 +33,10 @@ function harness(t: TestContext, { conversation, navigation, relay, description 
     relay,
     host: { request: async (input: { body: string }) => {
       const { query, variables } = graphqlRequest(input.body);
-      const data = /query IssuePreview/.test(query)
+      const data = /query ProjectPreview/.test(query)
+        ? { project: { slugId: variables.id, name: "Example project", url: "https://linear.app/el/project/example-abcdef123456",
+          progress: 0.63, status: { name: "Started" }, health: "atRisk", lead: { displayName: "Lead" }, targetDate: "2027-01-01" } }
+        : /query IssuePreview/.test(query)
         ? { issue: { identifier: variables.id, title: `Preview of ${variables.id}`, url: `https://linear.app/el/issue/${variables.id}/x`, state: { name: "Todo", type: "unstarted" } } }
         : /query Issue\(/.test(query)
           ? { issue: { id: "id-1", identifier: "GRO-1", title: "One", url: "https://linear.app/el/issue/GRO-1/one", priorityLabel: "No priority", updatedAt: "2026-12-01T00:00:00.000Z",
@@ -215,4 +218,22 @@ test("issue links keep Buzz's small rail slot from the first frame through looku
   await p.render(h(renderer.component, { ...props, messageId: "m2", url: url.replace("/el/", "/other/") }));
   assert.equal(document.querySelector("article"), card);
   assert.equal(card.textContent, "FE-2451Linear");
+});
+
+test("project overview and short links share the native rail and require a matching workspace", async t => {
+  const previews: (Drawn & { matches(url: string): boolean })[] = [];
+  const p = harness(t, { conversation: {
+    ui: { SmallCard({ title, caption }: { title: string; caption: string }) { return h("article", null, title, caption); } },
+    registerLinkPreview(value: typeof previews[number]) { previews.push(value); },
+  } });
+  const card = present(previews[0]);
+  for (const slug of ["example-abcdef123456/overview", "abcdef123456"]) {
+    const url = "https://linear.app/el/project/" + slug;
+    assert.ok(card.matches(url));
+    await p.render(h(card.component, { url, messageId: "m1" }));
+    assert.equal(present(document.querySelector("article")).textContent, "Example project 63% · Started · At risk · Lead · Due 2027-01-01");
+  }
+  assert.ok(!card.matches("https://linear.app/el/project/not-a-slug"));
+  await p.render(h(card.component, { url: "https://linear.app/other/project/abcdef123456", messageId: "m1" }));
+  assert.equal(present(document.querySelector("article")).textContent, "Linear projectother");
 });

@@ -637,7 +637,7 @@ test("the merge request card asks for Buzz's small rail slot", async () => {
   await view.close();
 });
 
-test("in Buzz's small slot the card is Buzz's SmallCard: the link's short name over its kind, with Review as its control", async () => {
+test("in Buzz's small slot the card is Buzz's SmallCard: the authenticated title with Review as its control", async () => {
   const fake = fakeHost({ glab: "missing" });
   const small = smallCard();
   let opens = 0;
@@ -645,8 +645,9 @@ test("in Buzz's small slot the card is Buzz's SmallCard: the link's short name o
   const last = present(small.drawn.at(-1));
   const path = LINK.repo.split("/");
   assert.equal(last.url, URL_);
-  assert.equal(last.title, path[0] + "/" + path.at(-1) + "!" + LINK.number, "as the link reads in the message: the top-level group and the project");
-  assert.equal(last.caption, "GitLab merge request");
+  assert.equal(small.drawn[0].title, path[0] + "/" + path.at(-1) + "!" + LINK.number);
+  assert.equal(last.title, "Parse <b>dates</b> safely");
+  assert.equal(last.caption, "Open · project!42 · author");
   assert.ok(last.icon, "GitLab's mark in the tile");
   assert.equal(last.open(), true);
   assert.equal(opens, 1);
@@ -693,5 +694,35 @@ test("a Buzz that gives a size but has no SmallCard keeps Reviews' own card", as
   const fake = fakeHost({ glab: "missing" });
   const view = await draw(fake.value, preview, { ...cardProps, size: "small" });
   assert.ok(document.querySelector(".el-review-preview"));
+  await view.close();
+});
+
+test("a sent GitLab pipeline shows the blocking stage and elapsed time without a review action", async () => {
+  const url = "https://gitlab.com/example-group/sub/project/-/pipelines/3237760669";
+  const base = "projects/example-group%2Fsub%2Fproject/pipelines/3237760669";
+  const fake = fakeHost({ answers: { ...fixture.answers,
+    [base]: { id: 3237760669, web_url: url, ref: "main", status: "failed", duration: 75 },
+    [base + "/jobs?scope=failed&per_page=20"]: [
+      { stage: "lint", status: "failed", allow_failure: true }, { stage: "build", status: "failed" },
+    ],
+  } });
+  const small = smallCard();
+  const view = await draw(fake.value, preview, { ...cardProps, url, size: "small" }, undefined, [MESSAGE], small.ui);
+  const last = present(small.drawn.at(-1));
+  assert.equal(last.title, "Failed · project #3237760669");
+  assert.equal(last.caption, "Failed at build · 1m 15s · main");
+  assert.equal(last.url, url);
+  assert.ok(!last.action);
+  await view.close();
+});
+
+test("a pipeline response for another destination never replaces the initial card", async () => {
+  const url = "https://gitlab.com/example-group/sub/project/-/pipelines/123";
+  const fake = fakeHost({ answers: { ...fixture.answers,
+    "projects/example-group%2Fsub%2Fproject/pipelines/123": { id: 123, web_url: URL_, ref: "wrong", status: "success" },
+  } });
+  const small = smallCard();
+  const view = await draw(fake.value, preview, { ...cardProps, url, size: "small" }, undefined, [MESSAGE], small.ui);
+  assert.equal(present(small.drawn.at(-1)).title, "Pipeline #123");
   await view.close();
 });

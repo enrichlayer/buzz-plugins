@@ -1,5 +1,6 @@
 // Reviews in Buzz's conversations: the review activity beside a thread's messages, the review card above a review
 // thread's composer, and the readable rendition of a visual feedback message.
+import { createCardReader, pipelineLink } from "./card-summary";
 import { createComposerReviews } from "./composer-reviews";
 import { HIDDEN_PREVIEWS_STORAGE, REVIEW_PROTOCOL, REVIEW_THREAD, isHex64 } from "./constants";
 import { channelTag, markedId, readConfirmedReviews, readTopLevelMessage, reviewUpdateFilters, reviewsInThread } from "./discovery";
@@ -144,6 +145,9 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
   const hidden = createHiddenPreviews();
   ctx.effect?.(() => hidden.subscribe(() => {}));
 
+  const currentViewer = () => {
+    try { return ctx.relay?.snapshot?.()?.session?.viewer ?? ""; } catch { return ""; }
+  };
   const currentRelayScope = () => {
     try {
       const snap = ctx.relay?.snapshot?.();
@@ -176,7 +180,8 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
   const subscribeActivity = (notify: () => void) => { activityListeners.add(notify); return () => activityListeners.delete(notify); };
   const SmallCard = smallCardUi(ctx);
   /** A forge's mark for the small card's tile: 20px in the tile's colour, as SmallCard asks of a service's mark. */
-  const forgeMark = (link: ForgeLink) => h("svg", {
+  const useCard = createCardReader(rt);
+  const forgeMark = (link: Pick<ForgeLink, "name">) => h("svg", {
     viewBox: "0 0 24 24", width: "20", height: "20", fill: "currentColor", "aria-hidden": "true", focusable: "false",
   }, h("path", { d: LINK_MARKS[link.name === "GitHub" ? "github" : "gitlab"], fillRule: "evenodd" }));
   /**
@@ -195,15 +200,28 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
     const access = useGitLabAccess();
     useSyncExternalStore(hidden.subscribe, hidden.version, hidden.version);
     const link = forgeLink(url);
-    if (!link) return null;
+    const pipeline = pipelineLink(url);
     const scope = currentRelayScope();
-    if (messageId !== undefined && hidden.has(scope, messageId, link.url)) return null;
+    const hiddenHere = messageId !== undefined && hidden.has(scope, messageId, link?.url ?? url);
+    const compact = size === "small" && SmallCard && messageId && !hiddenHere;
+    const data = useCard(compact ? link ?? pipeline : null, access, currentViewer());
+    if (hiddenHere) return null;
+    if (pipeline && compact && SmallCard) {
+      return h(SmallCard, { url, open: () => open?.() === true, icon: forgeMark(pipeline),
+        title: data?.title ?? "Pipeline #" + pipeline.number, caption: data?.caption ?? pipeline.repo,
+        dismiss: async () => {
+          const hide = () => hidden.hide(scope, messageId, url);
+          if (dismiss) await dismiss().catch(hide); else hide();
+        },
+      });
+    }
+    if (!link) return null;
     const hide = () => { if (messageId !== undefined) hidden.hide(scope, messageId, link.url); };
     const kind = link.name === "GitHub" ? "GitHub pull request" : "GitLab merge request";
     const target = isHex64(messageId) ? providerTarget(link, messageId) : null;
     const review = target && opener?.canOpen(target) && cardAction(access, link.name) === "review" ? () => opener.open(target) : null;
     if (size === "small" && SmallCard) return h(SmallCard, {
-      url, open: () => open?.() === true, title: shortLink(link.url)?.name ?? reviewRef(link), caption: kind,
+      url, open: () => open?.() === true, title: data?.title ?? shortLink(link.url)?.name ?? reviewRef(link), caption: data?.caption ?? kind,
       // The slot is 24rem beside another card, and the control takes its width from the name: the short label keeps
       // group/project!123 whole there. Its accessible name is still Review changes in <reference>.
       icon: forgeMark(link), action: review && reviewChanges(link, review, "Review"),

@@ -1,6 +1,7 @@
 // The Reviews page, its panels and the conversation accessories, on the host's React. `apply` creates what the
 // surfaces share (runtime.ts), builds each surface's components from it, and registers them with Buzz.
 import type { Context } from "@buzz/author";
+import { pipelineLink } from "./card-summary";
 import { createChannelTools } from "./channel-tools";
 import { REVIEW_PANEL_ROUTE } from "./constants";
 import { createConversationViews, messageFeedback } from "./conversation";
@@ -44,7 +45,7 @@ export function apply(ctx: Context) {
   panels(ctx)?.register({ id: "thread-review", title: "Review details", matches: (target) => typeof target === "string" && REVIEW_PANEL_ROUTE.test(target),
     addressable: true, keepOpen: true, component: ThreadPanel });
   conversation(ctx)?.registerLinkPreview?.({
-    id: "code-review", title: "Code review", order: -10, matches: url => !!forgeLink(url), rail: true, component: ReviewPreview,
+    id: "code-review", title: "Code reviews and pipelines", order: -10, matches: url => !!forgeLink(url) || !!pipelineLink(url), rail: true, component: ReviewPreview,
   });
   // The message body is a signed interchange record. Give the conversation a
   // readable rendition; authority and action controls live in the review panel.

@@ -4,6 +4,8 @@ import type { LinkPreviewProps, LinkPreviewRenderer } from "./standard/host";
 import { fieldOf } from "./standard/json";
 import { LINK_MARKS } from "./standard/link-marks";
 import { readStoredJson } from "./standard/storage";
+import { useKey } from "./credentials";
+import { useLinear } from "./reads";
 import { QUERIES } from "./queries";
 import type { LinearRuntime, PreviewEntry } from "./runtime";
 import { readLinear } from "./runtime";
@@ -54,9 +56,15 @@ function acquirePreview(rt: LinearRuntime, id: string, revision: number) {
 // Buzz 1.0.21 features/messages/SmallCard.tsx and LinkPreviewProps.dismiss.
 type RailProps = LinkPreviewProps & { dismiss?: (() => Promise<void>) | undefined };
 type SmallCardProps = {
-  url: string; open(): boolean; dismiss: RailProps["dismiss"]; title: string; caption: string;
+  url: string; open(): boolean; dismiss: RailProps["dismiss"]; title: string; caption: ReactNode;
   icon: ReactNode; loading: boolean;
 };
+
+// A project can be shared by slug alone, with its name, or on a particular tab.
+function projectRef(url: string) {
+  const match = /^https:\/\/linear\.app\/([\w-]+)\/project\/(?:[^/?#\s\\]+-)?([a-f0-9]{12})(?:[/?#]|$)/i.exec(url);
+  return match && { workspace: match[1].toLowerCase(), id: match[2].toLowerCase() };
+}
 
 function quietHere({ ctx }: LinearRuntime): boolean {
   try {
@@ -110,13 +118,33 @@ export function registerPreviews(rt: LinearRuntime): void {
       const caption = issue ? [id, issue.state?.name, issue.assignee?.displayName].filter(Boolean).join(" · ") : "Linear";
       return h(SmallCard, { url, open: () => open?.() === true, dismiss, icon, loading, title: issue?.title ?? id, caption });
     }
+    function CompactProject({ id, workspace, url, open, dismiss }: RailProps & { id: string; workspace: string }) {
+      const key = useKey(rt);
+      const [state] = useLinear(rt, key, QUERIES.projectPreview, { id }, !!key);
+      const item = state.status === "ready" ? state.data.project : null;
+      const ref = item && projectRef(item.url);
+      const project = ref?.workspace === workspace && ref.id === id && item?.slugId === id ? item : null;
+      const progress = project && Number.isFinite(project.progress) ? Math.round(project.progress * 100) + "%" : null;
+      const health = project?.health === "onTrack" ? "On track" : project?.health === "atRisk" ? "At risk" :
+        project?.health === "offTrack" ? "Off track" : null;
+      const caption = project ? [progress, project.status?.name, health, project.lead?.displayName,
+        project.targetDate && "Due " + project.targetDate].filter(Boolean).join(" · ") : workspace;
+      return h(SmallCard, { url, open: () => open?.() === true, dismiss, icon, loading: state.status === "loading",
+        title: project?.name || "Linear project", caption: progress && project ? h(React.Fragment, null,
+          h("svg", { width: 32, height: 8, viewBox: "0 0 32 8", "aria-hidden": true, fill: "currentColor" },
+            h("rect", { y: 2, width: 32, height: 4, rx: 2, opacity: 0.2 }),
+            h("rect", { y: 2, width: 32 * Math.max(0, Math.min(1, project.progress)), height: 4, rx: 2 })), " ", caption) : caption });
+    }
     const renderer: LinkPreviewRenderer & { rail: true; sizes(): { small: true; prefer: "small" } } = {
-      id: "issue", title: "Linear issues", order: -1, rail: true,
+      id: "issue", title: "Linear issues and projects", order: -1, rail: true,
       sizes: () => ({ small: true, prefer: "small" }),
-      matches: url => !!linearIssueReferenceFromUrl(url),
+      matches: url => !!linearIssueReferenceFromUrl(url) || !!projectRef(url),
       component(props: RailProps) {
+        if (!props.messageId || quietHere(rt)) return null;
+        const project = projectRef(props.url);
+        if (project) return h(CompactProject, { ...props, ...project });
         const ref = linearIssueReferenceFromUrl(props.url);
-        if (!props.messageId || !ref?.workspace || quietHere(rt)) return null;
+        if (!ref?.workspace) return null;
         return h(CompactIssue, { ...props, id: ref.id, workspace: ref.workspace });
       },
     };

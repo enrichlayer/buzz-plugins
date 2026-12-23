@@ -1,5 +1,7 @@
 # Reviews
 
+Sent GitLab review and pipeline links use Buzz’s small card. Reviews show title, state, CI and available approvals. Pipelines show result, duration, branch and the blocking stage when available. GitHub pull requests use public metadata or the configured helper for a private title. The original link stays available when metadata cannot be read.
+
 ## What it does
 
 Reviews lets a team review code changes in Buzz. A review is a signed review root (a NIP-34 kind 1618 event) in a

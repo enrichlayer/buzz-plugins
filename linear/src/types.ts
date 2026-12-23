@@ -173,6 +173,10 @@ export interface SprintWeekData {
 
 /** Each query's `data`, by its name in QUERIES, MUTATIONS, SPRINT_QUERIES and AGENT_QUERIES. */
 export interface QueryData {
+  projectPreview: { project: {
+    name: string; slugId: string; url: string; progress: number; status: { name: string };
+    health: string | null; lead: { displayName: string } | null; targetDate: string | null;
+  } | null };
   preview: { issue: IssuePreviewData | null };
   viewer: { viewer: { id: string } };
   assigned: { organization: { name: string }; viewer: { id: string; displayName: string; assignedIssues: Connection<Issue> } };

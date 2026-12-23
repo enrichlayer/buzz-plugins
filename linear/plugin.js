@@ -5289,6 +5289,9 @@ var KEY_STORAGE = "enrichlayer.linear.api-key.v1";
 var KEYCHAIN_CREDENTIAL = "macos-keychain:v1";
 var ISSUE_FIELDS = "id identifier title url priorityLabel updatedAt sortOrder state { id name type position } team { id key name } project { name } assignee { id displayName } labels(first: 5) { nodes { name } }";
 var QUERIES = {
+	projectPreview: `query ProjectPreview($id: String!) {
+    project(id: $id) { name slugId url progress status { name } health lead { displayName } targetDate }
+  }`,
 	preview: `query IssuePreview($id: String!) {
     issue(id: $id) { identifier title url state { name type } assignee { displayName } }
   }`,
@@ -10946,6 +10949,13 @@ function acquirePreview(rt, id, revision) {
 	entry.users++;
 	return entry;
 }
+function projectRef(url) {
+	const match = /^https:\/\/linear\.app\/([\w-]+)\/project\/(?:[^/?#\s\\]+-)?([a-f0-9]{12})(?:[/?#]|$)/i.exec(url);
+	return match && {
+		workspace: match[1].toLowerCase(),
+		id: match[2].toLowerCase()
+	};
+}
 function quietHere({ ctx }) {
 	try {
 		const target = ctx.navigation?.snapshot?.().entry.target;
@@ -11022,19 +11032,67 @@ function registerPreviews(rt) {
 				caption
 			});
 		}
+		function CompactProject({ id, workspace, url, open, dismiss }) {
+			const key = useKey(rt);
+			const [state] = useLinear(rt, key, QUERIES.projectPreview, { id }, !!key);
+			const item = state.status === "ready" ? state.data.project : null;
+			const ref = item && projectRef(item.url);
+			const project = ref?.workspace === workspace && ref.id === id && item?.slugId === id ? item : null;
+			const progress = project && Number.isFinite(project.progress) ? Math.round(project.progress * 100) + "%" : null;
+			const health = project?.health === "onTrack" ? "On track" : project?.health === "atRisk" ? "At risk" : project?.health === "offTrack" ? "Off track" : null;
+			const caption = project ? [
+				progress,
+				project.status?.name,
+				health,
+				project.lead?.displayName,
+				project.targetDate && "Due " + project.targetDate
+			].filter(Boolean).join(" · ") : workspace;
+			return h(SmallCard, {
+				url,
+				open: () => open?.() === true,
+				dismiss,
+				icon,
+				loading: state.status === "loading",
+				title: project?.name || "Linear project",
+				caption: progress && project ? h(React.Fragment, null, h("svg", {
+					width: 32,
+					height: 8,
+					viewBox: "0 0 32 8",
+					"aria-hidden": true,
+					fill: "currentColor"
+				}, h("rect", {
+					y: 2,
+					width: 32,
+					height: 4,
+					rx: 2,
+					opacity: .2
+				}), h("rect", {
+					y: 2,
+					width: 32 * Math.max(0, Math.min(1, project.progress)),
+					height: 4,
+					rx: 2
+				})), " ", caption) : caption
+			});
+		}
 		ctx.conversation.registerLinkPreview({
 			id: "issue",
-			title: "Linear issues",
+			title: "Linear issues and projects",
 			order: -1,
 			rail: true,
 			sizes: () => ({
 				small: true,
 				prefer: "small"
 			}),
-			matches: (url) => !!linearIssueReferenceFromUrl(url),
+			matches: (url) => !!linearIssueReferenceFromUrl(url) || !!projectRef(url),
 			component(props) {
+				if (!props.messageId || quietHere(rt)) return null;
+				const project = projectRef(props.url);
+				if (project) return h(CompactProject, {
+					...props,
+					...project
+				});
 				const ref = linearIssueReferenceFromUrl(props.url);
-				if (!props.messageId || !ref?.workspace || quietHere(rt)) return null;
+				if (!ref?.workspace) return null;
 				return h(CompactIssue, {
 					...props,
 					id: ref.id,

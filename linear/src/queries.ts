@@ -16,7 +16,10 @@ export const KEYCHAIN_CREDENTIAL = "macos-keychain:v1";
 export const ISSUE_FIELDS =
   "id identifier title url priorityLabel updatedAt sortOrder state { id name type position } team { id key name } project { name } assignee { id displayName } labels(first: 5) { nodes { name } }";
 
-export const QUERIES: Queries<"preview" | "viewer" | "assigned" | "workflowStates" | "teamIssues" | "search" | "syncChanges" | "boardPlacement" | "issueComments" | "issue"> = {
+export const QUERIES: Queries<"projectPreview" | "preview" | "viewer" | "assigned" | "workflowStates" | "teamIssues" | "search" | "syncChanges" | "boardPlacement" | "issueComments" | "issue"> = {
+  projectPreview: `query ProjectPreview($id: String!) {
+    project(id: $id) { name slugId url progress status { name } health lead { displayName } targetDate }
+  }`,
   preview: `query IssuePreview($id: String!) {
     issue(id: $id) { identifier title url state { name type } assignee { displayName } }
   }`,

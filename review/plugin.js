@@ -32,6 +32,9 @@ var REVIEW_PANEL_ROUTE = /^enrichlayer\.review:thread\/([0-9a-f]{64})(\/visual)?
 var isHex64 = (value) => HEX64$1.test(value ?? "");
 /** COMMIT.test(value ?? ""), as a type guard. */
 var isCommit = (value) => COMMIT$1.test(value ?? "");
+// src/guards.ts
+/** What `filter(Boolean)` keeps: a truthy value, which is never null or undefined. */
+var truthy = (value) => Boolean(value);
 // src/standard/json.ts
 /**
 * Whether a value is an object whose fields can be read: arrays included, as `typeof` says, null excluded.
@@ -92,6 +95,340 @@ function smallCardUi(ctx) {
 /** ctx.panels, read when called, as `ctx.panels` was. */
 function panels(ctx) {
 	return ctx.panels;
+}
+// src/diff-source.ts
+async function loadLocalDiff(host, adapter, directory, review, signal) {
+	if (!["git", "jj"].includes(adapter)) throw new Error("Choose Git or JJ.");
+	signal?.throwIfAborted();
+	if (!spawns(host) || typeof host.resolveDirectory !== "function") throw new Error("Local Git/JJ diff loading requires the desktop host.");
+	const cwd = await host.resolveDirectory(directory, { create: false });
+	const args = adapter === "git" ? review.mergeBase ? [
+		"diff",
+		"--no-ext-diff",
+		"--no-textconv",
+		`${review.mergeBase}..${review.commit}`,
+		"--"
+	] : [
+		"show",
+		"--format=",
+		"--no-ext-diff",
+		"--no-textconv",
+		review.commit,
+		"--"
+	] : review.mergeBase ? [
+		"diff",
+		"--git",
+		"--from",
+		review.mergeBase,
+		"--to",
+		review.commit
+	] : [
+		"diff",
+		"--git",
+		"-r",
+		review.commit
+	];
+	let output = "";
+	let diagnostic = "";
+	let child;
+	const timeout = new AbortController();
+	const timer = setTimeout(() => timeout.abort(), 3e4);
+	const stop = () => child?.kill();
+	timeout.signal.addEventListener("abort", stop, { once: true });
+	signal?.addEventListener("abort", stop, { once: true });
+	try {
+		child = await host.spawn(adapter, {
+			args,
+			cwd,
+			onStdout(chunk) {
+				output += chunk;
+				if (output.length > 16777216) timeout.abort(/* @__PURE__ */ new Error("This diff is too large to show."));
+			},
+			onStderr(chunk) {
+				if (diagnostic.length < 65536) diagnostic = `${diagnostic}${chunk}`.slice(0, 65536);
+			}
+		});
+		await child.end();
+		const code = await child.exited;
+		if (timeout.signal.aborted || signal?.aborted) throw timeout.signal.reason ?? signal?.reason ?? /* @__PURE__ */ new Error("Diff loading was cancelled.");
+		if (code !== 0) {
+			const missingObjects = /invalid revision range|bad (?:object|revision)|unknown revision|no such revision|cannot resolve revision|revision .{1,120} (?:does not exist|doesn.t exist)/i.test(diagnostic);
+			let message = `${adapter === "git" ? "Git" : "JJ"} could not load this diff. Check the checkout and try again.`;
+			if (adapter === "git" && /not a git repository/i.test(diagnostic)) message = "Choose a Git checkout containing this review’s commits. The selected directory is not a Git repository.";
+			else if (adapter === "jj" && /there is no jj repo|not a jj repo/i.test(diagnostic)) message = "Choose a JJ workspace containing this review’s commits. The selected directory is not a JJ workspace.";
+			else if (missingObjects) message = `This checkout could not resolve the review revisions (${[review.mergeBase, review.commit].filter(truthy).map((value) => value.slice(0, 12)).join(" → ")}). Fetch the missing revisions or choose a checkout that contains them.`;
+			const error = new Error(message);
+			error.detail = diagnostic.trim();
+			throw error;
+		}
+		return output;
+	} finally {
+		clearTimeout(timer);
+		timeout.signal.removeEventListener("abort", stop);
+		signal?.removeEventListener("abort", stop);
+	}
+}
+// src/provider.ts
+function hostedCloneUrls(values) {
+	return values.filter((url) => /^https:\/\/[a-f0-9]{32}\.artifacts\.cloudflare\.net\/git\/[\w-]+\/[\w.-]+\.git$/.test(url));
+}
+function forgeLink(url) {
+	const match = /^https:\/\/(gitlab|github)\.com\/([\w.-]+(?:\/[\w.-]+)+)\/(\-\/merge_requests|pull)\/([1-9]\d{0,8})(\/diffs)?$/.exec(url);
+	if (!match) return null;
+	const [, host, repo, type, number, suffix] = match;
+	if (repo.split("/").some((s) => !/^[\w][\w.-]*$/.test(s)) || host === "github" && (repo.split("/").length !== 2 || suffix) || host === "github" !== (type === "pull")) return null;
+	return {
+		url: suffix ? url.slice(0, -suffix.length) : url,
+		host,
+		repo,
+		number,
+		name: host === "github" ? "GitHub" : "GitLab"
+	};
+}
+async function providerCall(host, input, signal) {
+	let data = "";
+	signal?.throwIfAborted();
+	if (!spawns(host)) throw new Error("The review helper requires the desktop host.");
+	const child = await host.spawn("review-provider", {
+		args: [],
+		onStdout(chunk) {
+			if (data.length <= 67108864) data += chunk;
+		}
+	});
+	const stop = () => child.kill();
+	signal?.addEventListener("abort", stop, { once: true });
+	const timer = setTimeout(stop, 18e4);
+	try {
+		if (signal?.aborted) stop();
+		await child.end(JSON.stringify(input));
+		const code = await child.exited;
+		signal?.throwIfAborted();
+		if (data.length > 67108864) throw new Error("Review exceeds the desktop size limit.");
+		const result = JSON.parse(data || "{}");
+		if (code || result.error) throw new Error(result.error || "Review helper stopped. Refresh before retrying.");
+		return result;
+	} finally {
+		clearTimeout(timer);
+		signal?.removeEventListener("abort", stop);
+	}
+}
+async function loadReviewDiff(host, review, { hosted, adapter, directory, signal } = {}) {
+	if (!hosted) return {
+		diff: await loadLocalDiff(host, String(adapter), String(directory), review, signal),
+		label: String(adapter).toUpperCase() + " · " + directory
+	};
+	const { id, commit, mergeBase, viewer, cloneUrls } = review;
+	const result = await providerCall(host, {
+		action: "artifacts",
+		id,
+		commit,
+		mergeBase,
+		viewer,
+		cloneUrls
+	}, signal);
+	if (result.commit !== commit || typeof result.diff !== "string") throw new Error("Hosted revision was not confirmed.");
+	return {
+		diff: result.diff,
+		label: "Artifacts · " + commit.slice(0, 12)
+	};
+}
+function providerTarget(link, messageId) {
+	return "enrichlayer.review:provider:" + (messageId ? messageId + ":" : "") + link.url;
+}
+function reviewRef(link) {
+	return link.repo + (link.name === "GitHub" ? "#" : "!") + link.number;
+}
+var WRITTEN_LINK = /(?<![A-Za-z`[])https:\/\/[^\s<\]]+/g;
+/** A written link without what GFM leaves out after it (tokenizeTrail): `!"')*,.:;?_~`, `&name;` and an unbalanced `)`; and `>`. */
+function trimWrittenLink(text) {
+	let link = text;
+	for (;;) if (/[!"'*,.:;?_~>]$/.test(link)) link = link.slice(0, -1);
+	else if (/&[A-Za-z]+;$/.test(link)) link = link.replace(/&[A-Za-z]+;$/, "");
+	else if (link.endsWith(")") && link.split("(").length < link.split(")").length) link = link.slice(0, -1);
+	else return link;
+}
+/**
+* The canonical merge request and pull request links a message's text writes, once each, in order: bare (with the
+* punctuation after them left out), as `<url>`, or as the destination of `[text](url)`. Each must still be a whole
+* canonical link (forgeLink); a link inside another link's text is never one.
+*/
+function messageLinks(text) {
+	const links = /* @__PURE__ */ new Map();
+	for (const [written] of text.matchAll(WRITTEN_LINK)) {
+		const link = forgeLink(trimWrittenLink(written));
+		if (link && !links.has(link.url)) links.set(link.url, link);
+	}
+	return [...links.values()];
+}
+function providerLinks(root) {
+	return messageLinks(root?.content ?? "").slice(0, 12);
+}
+function displayBody(body) {
+	return body.replace(/\n\n<!-- buzz-review:[a-f0-9]{64}(?::[a-f0-9]{40})? -->$/, "");
+}
+function reviewFindings(threads, head) {
+	return threads.filter((d) => d.resolved !== true).map((d) => {
+		const { root, replies } = d;
+		const severity = /^\[(Blocking|Advisory)\] /.exec(root.content)?.[1].toLowerCase() ?? "unclassified";
+		const claim = replies.findLast((n) => /^Fixed in [0-9a-f]{40}\b/.test(n.content));
+		return {
+			id: String(d.id ?? root.id),
+			author: root.author,
+			revision: root.commit ?? null,
+			anchorRevision: root.anchorRevision ?? root.commit ?? null,
+			anchor: root.anchor,
+			severity,
+			content: displayBody(root.content),
+			resolution: d.resolved === false ? "open" : "unknown",
+			replies: replies.map((n) => ({
+				id: n.id,
+				author: n.author,
+				content: displayBody(n.content)
+			})),
+			verificationRequested: !!claim && claim.content.startsWith("Fixed in " + head)
+		};
+	});
+}
+// src/card-summary.ts
+function pipelineLink(url) {
+	const match = /^https:\/\/gitlab\.com\/([\w][\w.-]*(?:\/[\w][\w.-]*)+)\/-\/pipelines\/([1-9]\d{0,14})\/?(?:[?#].*)?$/.exec(url);
+	if (!match) return null;
+	const [, repo, number] = match;
+	return {
+		repo,
+		number,
+		url: "https://gitlab.com/" + repo + "/-/pipelines/" + number,
+		name: "GitLab",
+		pipeline: true
+	};
+}
+var join = (...parts) => parts.filter(Boolean).join(" · ");
+var label = (value) => typeof value === "string" ? value.trim().slice(0, 300) : "";
+var status = (value) => label(value).replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+async function summary(rt, link, access, viewer) {
+	const api = rt.gitlab.reader();
+	const repo = link.repo.split("/").at(-1);
+	const project = "projects/" + encodeURIComponent(link.repo);
+	if ("pipeline" in link) {
+		if (!api) return;
+		const path = project + "/pipelines/" + link.number;
+		const run = await api.get(path);
+		if (!isPlainObject(run) || run.web_url !== link.url || String(run.id) !== link.number || !label(run.status)) return;
+		const seconds = typeof run.duration === "number" && run.duration >= 0 ? Math.floor(run.duration) : null;
+		const duration = seconds === null ? "" : (seconds >= 60 ? Math.floor(seconds / 60) + "m " : "") + seconds % 60 + "s";
+		let stage = "";
+		if (run.status === "failed") {
+			const jobs = await api.get(path + "/jobs?scope=failed&per_page=20").catch(() => null);
+			if (Array.isArray(jobs)) stage = label(fieldOf(jobs.find((job) => isPlainObject(job) && job.status === "failed" && !job.allow_failure), "stage"));
+		}
+		return {
+			title: join(status(run.status), repo + " #" + link.number),
+			caption: join(stage && "Failed at " + stage, duration, label(run.ref) || "GitLab CI")
+		};
+	}
+	const ref = repo + (link.name === "GitLab" ? "!" : "#") + link.number;
+	if (link.name === "GitLab" && api) {
+		const path = project + "/merge_requests/" + link.number;
+		const mr = await api.get(path).catch(() => null);
+		if (isPlainObject(mr) && mr.web_url === link.url && label(mr.title)) {
+			const ci = status(fieldOf(mr.head_pipeline, "status"));
+			const state = mr.state !== "opened" ? status(mr.state) : mr.draft ? "Draft" : mr.detailed_merge_status === "mergeable" ? "Mergeable" : "Open";
+			const votes = fieldOf(mr.state === "opened" ? await api.get(path + "/approvals").catch(() => null) : null, "approved_by");
+			const count = Array.isArray(votes) ? votes.length : void 0;
+			return {
+				title: label(mr.title),
+				caption: join(state, ci && "CI " + ci, count !== void 0 && count + (count === 1 ? " approval" : " approvals"), ref, label(fieldOf(mr.author, "username")))
+			};
+		}
+	}
+	if (link.name === "GitHub" && rt.ctx.host?.request) {
+		const response = await rt.ctx.host.request({
+			method: "GET",
+			url: "https://api.github.com/repos/" + link.repo + "/pulls/" + link.number,
+			timeoutMs: 1e4
+		}).catch(() => null);
+		if (response?.status === 200) {
+			const pr = JSON.parse(response.body);
+			if (isPlainObject(pr) && pr.html_url === link.url && label(pr.title)) return {
+				title: label(pr.title),
+				caption: join(pr.merged ? "Merged" : pr.draft ? "Draft" : status(pr.state), ref, label(fieldOf(pr.user, "login")))
+			};
+		}
+	}
+	if (access.helper === "present" && viewer) {
+		const result = await providerCall(rt.ctx.host, {
+			action: "read",
+			titleOnly: true,
+			url: link.url,
+			viewer
+		});
+		if (result.url === link.url && label(result.title)) return {
+			title: label(result.title),
+			caption: ref
+		};
+	}
+}
+function createCardReader(rt) {
+	const { useEffect, useState } = rt.React;
+	const reads = /* @__PURE__ */ new WeakMap();
+	const queue = [];
+	let active = 0;
+	return function useCard(link, access, viewer) {
+		const [value, setValue] = useState();
+		const key = link && viewer + ":" + link.url;
+		const [refresh, setRefresh] = useState(0);
+		useEffect(() => {
+			if (!key) return;
+			let last = Date.now();
+			const onFocus = () => {
+				if (Date.now() - last < 6e4) return;
+				last = Date.now();
+				setRefresh((n) => n + 1);
+			};
+			window.addEventListener("focus", onFocus);
+			return () => window.removeEventListener("focus", onFocus);
+		}, [key]);
+		useEffect(() => {
+			if (!link || !key || access.checking || rt.gitlab.snapshot() !== access) return;
+			let mounted = true;
+			const pending = reads.get(access) ?? /* @__PURE__ */ new Map();
+			reads.set(access, pending);
+			let request = pending.get(key);
+			if (!request) {
+				request = (async () => {
+					if (active >= 4) await new Promise((resolve) => queue.push(resolve));
+					else active++;
+					try {
+						if (rt.gitlab.snapshot() !== access) return;
+						return await summary(rt, link, access, viewer);
+					} catch {
+						return;
+					} finally {
+						const next = queue.shift();
+						if (next) next();
+						else active--;
+					}
+				})();
+				pending.set(key, request);
+				request.then(() => pending.delete(key));
+			}
+			request.then((data) => {
+				if (mounted) setValue({
+					key,
+					access,
+					data
+				});
+			});
+			return () => {
+				mounted = false;
+			};
+		}, [
+			key,
+			access,
+			refresh
+		]);
+		return value?.key === key && value.access === access ? value.data : void 0;
+	};
 }
 // src/diff.ts
 async function sha256(text) {
@@ -378,202 +715,6 @@ var roles = (event) => tags$1(event, "t").map((value) => value[1]);
 var byTime = (a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id);
 var isStockReview = (event) => event?.kind === 9 && roles(event).includes("enrichlayer.review.v2");
 var referencesReview = (event, id) => tags$1(event, "e").some((value) => value[1] === id && value[3] === (event.kind === 1 ? "root" : "review"));
-// src/guards.ts
-/** What `filter(Boolean)` keeps: a truthy value, which is never null or undefined. */
-var truthy = (value) => Boolean(value);
-// src/diff-source.ts
-async function loadLocalDiff(host, adapter, directory, review, signal) {
-	if (!["git", "jj"].includes(adapter)) throw new Error("Choose Git or JJ.");
-	signal?.throwIfAborted();
-	if (!spawns(host) || typeof host.resolveDirectory !== "function") throw new Error("Local Git/JJ diff loading requires the desktop host.");
-	const cwd = await host.resolveDirectory(directory, { create: false });
-	const args = adapter === "git" ? review.mergeBase ? [
-		"diff",
-		"--no-ext-diff",
-		"--no-textconv",
-		`${review.mergeBase}..${review.commit}`,
-		"--"
-	] : [
-		"show",
-		"--format=",
-		"--no-ext-diff",
-		"--no-textconv",
-		review.commit,
-		"--"
-	] : review.mergeBase ? [
-		"diff",
-		"--git",
-		"--from",
-		review.mergeBase,
-		"--to",
-		review.commit
-	] : [
-		"diff",
-		"--git",
-		"-r",
-		review.commit
-	];
-	let output = "";
-	let diagnostic = "";
-	let child;
-	const timeout = new AbortController();
-	const timer = setTimeout(() => timeout.abort(), 3e4);
-	const stop = () => child?.kill();
-	timeout.signal.addEventListener("abort", stop, { once: true });
-	signal?.addEventListener("abort", stop, { once: true });
-	try {
-		child = await host.spawn(adapter, {
-			args,
-			cwd,
-			onStdout(chunk) {
-				output += chunk;
-				if (output.length > 16777216) timeout.abort(/* @__PURE__ */ new Error("This diff is too large to show."));
-			},
-			onStderr(chunk) {
-				if (diagnostic.length < 65536) diagnostic = `${diagnostic}${chunk}`.slice(0, 65536);
-			}
-		});
-		await child.end();
-		const code = await child.exited;
-		if (timeout.signal.aborted || signal?.aborted) throw timeout.signal.reason ?? signal?.reason ?? /* @__PURE__ */ new Error("Diff loading was cancelled.");
-		if (code !== 0) {
-			const missingObjects = /invalid revision range|bad (?:object|revision)|unknown revision|no such revision|cannot resolve revision|revision .{1,120} (?:does not exist|doesn.t exist)/i.test(diagnostic);
-			let message = `${adapter === "git" ? "Git" : "JJ"} could not load this diff. Check the checkout and try again.`;
-			if (adapter === "git" && /not a git repository/i.test(diagnostic)) message = "Choose a Git checkout containing this review’s commits. The selected directory is not a Git repository.";
-			else if (adapter === "jj" && /there is no jj repo|not a jj repo/i.test(diagnostic)) message = "Choose a JJ workspace containing this review’s commits. The selected directory is not a JJ workspace.";
-			else if (missingObjects) message = `This checkout could not resolve the review revisions (${[review.mergeBase, review.commit].filter(truthy).map((value) => value.slice(0, 12)).join(" → ")}). Fetch the missing revisions or choose a checkout that contains them.`;
-			const error = new Error(message);
-			error.detail = diagnostic.trim();
-			throw error;
-		}
-		return output;
-	} finally {
-		clearTimeout(timer);
-		timeout.signal.removeEventListener("abort", stop);
-		signal?.removeEventListener("abort", stop);
-	}
-}
-// src/provider.ts
-function hostedCloneUrls(values) {
-	return values.filter((url) => /^https:\/\/[a-f0-9]{32}\.artifacts\.cloudflare\.net\/git\/[\w-]+\/[\w.-]+\.git$/.test(url));
-}
-function forgeLink(url) {
-	const match = /^https:\/\/(gitlab|github)\.com\/([\w.-]+(?:\/[\w.-]+)+)\/(\-\/merge_requests|pull)\/([1-9]\d{0,8})(\/diffs)?$/.exec(url);
-	if (!match) return null;
-	const [, host, repo, type, number, suffix] = match;
-	if (repo.split("/").some((s) => !/^[\w][\w.-]*$/.test(s)) || host === "github" && (repo.split("/").length !== 2 || suffix) || host === "github" !== (type === "pull")) return null;
-	return {
-		url: suffix ? url.slice(0, -suffix.length) : url,
-		host,
-		repo,
-		number,
-		name: host === "github" ? "GitHub" : "GitLab"
-	};
-}
-async function providerCall(host, input, signal) {
-	let data = "";
-	signal?.throwIfAborted();
-	if (!spawns(host)) throw new Error("The review helper requires the desktop host.");
-	const child = await host.spawn("review-provider", {
-		args: [],
-		onStdout(chunk) {
-			if (data.length <= 67108864) data += chunk;
-		}
-	});
-	const stop = () => child.kill();
-	signal?.addEventListener("abort", stop, { once: true });
-	const timer = setTimeout(stop, 18e4);
-	try {
-		if (signal?.aborted) stop();
-		await child.end(JSON.stringify(input));
-		const code = await child.exited;
-		signal?.throwIfAborted();
-		if (data.length > 67108864) throw new Error("Review exceeds the desktop size limit.");
-		const result = JSON.parse(data || "{}");
-		if (code || result.error) throw new Error(result.error || "Review helper stopped. Refresh before retrying.");
-		return result;
-	} finally {
-		clearTimeout(timer);
-		signal?.removeEventListener("abort", stop);
-	}
-}
-async function loadReviewDiff(host, review, { hosted, adapter, directory, signal } = {}) {
-	if (!hosted) return {
-		diff: await loadLocalDiff(host, String(adapter), String(directory), review, signal),
-		label: String(adapter).toUpperCase() + " · " + directory
-	};
-	const { id, commit, mergeBase, viewer, cloneUrls } = review;
-	const result = await providerCall(host, {
-		action: "artifacts",
-		id,
-		commit,
-		mergeBase,
-		viewer,
-		cloneUrls
-	}, signal);
-	if (result.commit !== commit || typeof result.diff !== "string") throw new Error("Hosted revision was not confirmed.");
-	return {
-		diff: result.diff,
-		label: "Artifacts · " + commit.slice(0, 12)
-	};
-}
-function providerTarget(link, messageId) {
-	return "enrichlayer.review:provider:" + (messageId ? messageId + ":" : "") + link.url;
-}
-function reviewRef(link) {
-	return link.repo + (link.name === "GitHub" ? "#" : "!") + link.number;
-}
-var WRITTEN_LINK = /(?<![A-Za-z`[])https:\/\/[^\s<\]]+/g;
-/** A written link without what GFM leaves out after it (tokenizeTrail): `!"')*,.:;?_~`, `&name;` and an unbalanced `)`; and `>`. */
-function trimWrittenLink(text) {
-	let link = text;
-	for (;;) if (/[!"'*,.:;?_~>]$/.test(link)) link = link.slice(0, -1);
-	else if (/&[A-Za-z]+;$/.test(link)) link = link.replace(/&[A-Za-z]+;$/, "");
-	else if (link.endsWith(")") && link.split("(").length < link.split(")").length) link = link.slice(0, -1);
-	else return link;
-}
-/**
-* The canonical merge request and pull request links a message's text writes, once each, in order: bare (with the
-* punctuation after them left out), as `<url>`, or as the destination of `[text](url)`. Each must still be a whole
-* canonical link (forgeLink); a link inside another link's text is never one.
-*/
-function messageLinks(text) {
-	const links = /* @__PURE__ */ new Map();
-	for (const [written] of text.matchAll(WRITTEN_LINK)) {
-		const link = forgeLink(trimWrittenLink(written));
-		if (link && !links.has(link.url)) links.set(link.url, link);
-	}
-	return [...links.values()];
-}
-function providerLinks(root) {
-	return messageLinks(root?.content ?? "").slice(0, 12);
-}
-function displayBody(body) {
-	return body.replace(/\n\n<!-- buzz-review:[a-f0-9]{64}(?::[a-f0-9]{40})? -->$/, "");
-}
-function reviewFindings(threads, head) {
-	return threads.filter((d) => d.resolved !== true).map((d) => {
-		const { root, replies } = d;
-		const severity = /^\[(Blocking|Advisory)\] /.exec(root.content)?.[1].toLowerCase() ?? "unclassified";
-		const claim = replies.findLast((n) => /^Fixed in [0-9a-f]{40}\b/.test(n.content));
-		return {
-			id: String(d.id ?? root.id),
-			author: root.author,
-			revision: root.commit ?? null,
-			anchorRevision: root.anchorRevision ?? root.commit ?? null,
-			anchor: root.anchor,
-			severity,
-			content: displayBody(root.content),
-			resolution: d.resolved === false ? "open" : "unknown",
-			replies: replies.map((n) => ({
-				id: n.id,
-				author: n.author,
-				content: displayBody(n.content)
-			})),
-			verificationRequested: !!claim && claim.content.startsWith("Fixed in " + head)
-		};
-	});
-}
 // src/standard/storage.ts
 /** The window's localStorage, or undefined where there is none or reading it throws. */
 function localStorageOrUndefined() {
@@ -4926,6 +5067,13 @@ function createConversationViews(rt, { OpenThreadButton, useServiceKeys, useGitL
 	const { useEffect, useState, useSyncExternalStore } = React;
 	const hidden = createHiddenPreviews();
 	ctx.effect?.(() => hidden.subscribe(() => {}));
+	const currentViewer = () => {
+		try {
+			return ctx.relay?.snapshot?.()?.session?.viewer ?? "";
+		} catch {
+			return "";
+		}
+	};
 	const currentRelayScope = () => {
 		try {
 			const snap = ctx.relay?.snapshot?.();
@@ -4958,6 +5106,7 @@ function createConversationViews(rt, { OpenThreadButton, useServiceKeys, useGitL
 	};
 	const SmallCard = smallCardUi(ctx);
 	/** A forge's mark for the small card's tile: 20px in the tile's colour, as SmallCard asks of a service's mark. */
+	const useCard = createCardReader(rt);
 	const forgeMark = (link) => h("svg", {
 		viewBox: "0 0 24 24",
 		width: "20",
@@ -4985,9 +5134,25 @@ function createConversationViews(rt, { OpenThreadButton, useServiceKeys, useGitL
 		const access = useGitLabAccess();
 		useSyncExternalStore(hidden.subscribe, hidden.version, hidden.version);
 		const link = forgeLink(url);
-		if (!link) return null;
+		const pipeline = pipelineLink(url);
 		const scope = currentRelayScope();
-		if (messageId !== void 0 && hidden.has(scope, messageId, link.url)) return null;
+		const hiddenHere = messageId !== void 0 && hidden.has(scope, messageId, link?.url ?? url);
+		const compact = size === "small" && SmallCard && messageId && !hiddenHere;
+		const data = useCard(compact ? link ?? pipeline : null, access, currentViewer());
+		if (hiddenHere) return null;
+		if (pipeline && compact && SmallCard) return h(SmallCard, {
+			url,
+			open: () => open?.() === true,
+			icon: forgeMark(pipeline),
+			title: data?.title ?? "Pipeline #" + pipeline.number,
+			caption: data?.caption ?? pipeline.repo,
+			dismiss: async () => {
+				const hide = () => hidden.hide(scope, messageId, url);
+				if (dismiss) await dismiss().catch(hide);
+				else hide();
+			}
+		});
+		if (!link) return null;
 		const hide = () => {
 			if (messageId !== void 0) hidden.hide(scope, messageId, link.url);
 		};
@@ -4997,8 +5162,8 @@ function createConversationViews(rt, { OpenThreadButton, useServiceKeys, useGitL
 		if (size === "small" && SmallCard) return h(SmallCard, {
 			url,
 			open: () => open?.() === true,
-			title: shortLink(link.url)?.name ?? reviewRef(link),
-			caption: kind,
+			title: data?.title ?? shortLink(link.url)?.name ?? reviewRef(link),
+			caption: data?.caption ?? kind,
 			icon: forgeMark(link),
 			action: review && reviewChanges(link, review, "Review"),
 			dismiss: messageId === void 0 ? void 0 : async () => {
@@ -8489,9 +8654,9 @@ function apply(ctx) {
 	});
 	conversation(ctx)?.registerLinkPreview?.({
 		id: "code-review",
-		title: "Code review",
+		title: "Code reviews and pipelines",
 		order: -10,
-		matches: (url) => !!forgeLink(url),
+		matches: (url) => !!forgeLink(url) || !!pipelineLink(url),
 		rail: true,
 		component: ReviewPreview
 	});

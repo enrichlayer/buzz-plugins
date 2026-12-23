@@ -1,5 +1,7 @@
 # Linear
 
+Project links show progress, status, health, lead and target date when available. The compact card keeps the linked project tab and uses your own Linear access.
+
 ## What it does
 
 Linear brings your Linear issues into Buzz. It adds a Linear page with your issues or a team's as a list or a board,
