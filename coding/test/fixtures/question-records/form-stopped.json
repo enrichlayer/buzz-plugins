@@ -1,0 +1,239 @@
+{
+  "name": "form-stopped",
+  "context": {
+    "recordId": "12345678-1234-4234-8234-123456789abc",
+    "channel": "example-channel",
+    "root": "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680",
+    "ownerPubkey": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+    "agentPubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+    "title": "Agent question"
+  },
+  "request": {
+    "kind": "form",
+    "message": "Choose the values.",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "note": {
+          "type": "string",
+          "title": "Note",
+          "minLength": 1,
+          "maxLength": 20,
+          "default": "ready"
+        },
+        "ratio": {
+          "type": "number",
+          "title": "Ratio",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "count": {
+          "type": "integer",
+          "title": "Count",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "enabled": {
+          "type": "boolean",
+          "title": "Enabled",
+          "default": false
+        }
+      },
+      "required": [
+        "note",
+        "ratio",
+        "count",
+        "enabled"
+      ]
+    }
+  },
+  "ending": {
+    "state": "cancelled",
+    "closure": "stopped"
+  },
+  "saved": {
+    "creation": {
+      "id": "a8225f1aefbedaf3d56f4a9b2a8b9040bacd1d659ae870a2b35bd4e2f0d68cac",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "ec6772ea6ab40428336cd0b0eaa691202b2098ef76ee2c17d74d7515ee3ced195beb519742d97a51fb85a6cfeb46fe39cf121e02cb2f60a3f4d8d3fbe48f2d01",
+      "kind": 45010,
+      "created_at": 101,
+      "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"open\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Choose the values.\",\"questions\":[{\"id\":\"note\",\"label\":\"Note\",\"required\":true,\"type\":\"text\",\"minLength\":1,\"maxLength\":20,\"default\":\"ready\"},{\"id\":\"ratio\",\"label\":\"Ratio\",\"required\":true,\"type\":\"number\",\"minimum\":0,\"maximum\":1},{\"id\":\"count\",\"label\":\"Count\",\"required\":true,\"type\":\"integer\",\"minimum\":1,\"maximum\":5},{\"id\":\"enabled\",\"label\":\"Enabled\",\"required\":true,\"type\":\"boolean\",\"default\":false}]}",
+      "tags": [
+        [
+          "ar",
+          "1"
+        ],
+        [
+          "d",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "h",
+          "example-channel"
+        ],
+        [
+          "type",
+          "buzz.agent_prompt"
+        ],
+        [
+          "title",
+          "Agent question"
+        ],
+        [
+          "op",
+          "create"
+        ],
+        [
+          "root",
+          "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+        ]
+      ]
+    },
+    "anchor": {
+      "id": "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "7c383230eaaa62e4170f5d3b195bcd22d490ee6f04bea4e3df230533990aadb25dc656041b1f19151bf1d0ff578df1ecd6a62a219a2aa8c652237892be63375e",
+      "kind": 9,
+      "created_at": 100,
+      "content": "Please answer the attached question.",
+      "tags": [
+        [
+          "h",
+          "example-channel"
+        ]
+      ]
+    }
+  },
+  "history": {
+    "head": {
+      "id": "f2a27ce6e05e598c495f5d5ea956b5fb1d12b0bd3adce5f52c458227a1f51b04",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "a10da6ace84c1d4a9e7467e3c71d1cf29ff63bf0514f7a93127a69a7d8c924c36bf3dac15a452b5e3bdbefa0a0bd99bdd52a56d3e403ee0e4beb490b183bcaeb",
+      "kind": 45010,
+      "created_at": 102,
+      "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"cancelled\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Choose the values.\",\"questions\":[{\"id\":\"note\",\"label\":\"Note\",\"required\":true,\"type\":\"text\",\"minLength\":1,\"maxLength\":20,\"default\":\"ready\"},{\"id\":\"ratio\",\"label\":\"Ratio\",\"required\":true,\"type\":\"number\",\"minimum\":0,\"maximum\":1},{\"id\":\"count\",\"label\":\"Count\",\"required\":true,\"type\":\"integer\",\"minimum\":1,\"maximum\":5},{\"id\":\"enabled\",\"label\":\"Enabled\",\"required\":true,\"type\":\"boolean\",\"default\":false}],\"closure\":\"stopped\"}",
+      "tags": [
+        [
+          "ar",
+          "1"
+        ],
+        [
+          "d",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "h",
+          "example-channel"
+        ],
+        [
+          "type",
+          "buzz.agent_prompt"
+        ],
+        [
+          "title",
+          "Question closed: stopped"
+        ],
+        [
+          "op",
+          "update"
+        ],
+        [
+          "root",
+          "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+        ],
+        [
+          "prev",
+          "a8225f1aefbedaf3d56f4a9b2a8b9040bacd1d659ae870a2b35bd4e2f0d68cac"
+        ]
+      ]
+    },
+    "revisions": [
+      {
+        "id": "a8225f1aefbedaf3d56f4a9b2a8b9040bacd1d659ae870a2b35bd4e2f0d68cac",
+        "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "sig": "ec6772ea6ab40428336cd0b0eaa691202b2098ef76ee2c17d74d7515ee3ced195beb519742d97a51fb85a6cfeb46fe39cf121e02cb2f60a3f4d8d3fbe48f2d01",
+        "kind": 45010,
+        "created_at": 101,
+        "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"open\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Choose the values.\",\"questions\":[{\"id\":\"note\",\"label\":\"Note\",\"required\":true,\"type\":\"text\",\"minLength\":1,\"maxLength\":20,\"default\":\"ready\"},{\"id\":\"ratio\",\"label\":\"Ratio\",\"required\":true,\"type\":\"number\",\"minimum\":0,\"maximum\":1},{\"id\":\"count\",\"label\":\"Count\",\"required\":true,\"type\":\"integer\",\"minimum\":1,\"maximum\":5},{\"id\":\"enabled\",\"label\":\"Enabled\",\"required\":true,\"type\":\"boolean\",\"default\":false}]}",
+        "tags": [
+          [
+            "ar",
+            "1"
+          ],
+          [
+            "d",
+            "12345678-1234-4234-8234-123456789abc"
+          ],
+          [
+            "h",
+            "example-channel"
+          ],
+          [
+            "type",
+            "buzz.agent_prompt"
+          ],
+          [
+            "title",
+            "Agent question"
+          ],
+          [
+            "op",
+            "create"
+          ],
+          [
+            "root",
+            "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+          ]
+        ]
+      },
+      {
+        "id": "f2a27ce6e05e598c495f5d5ea956b5fb1d12b0bd3adce5f52c458227a1f51b04",
+        "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "sig": "a10da6ace84c1d4a9e7467e3c71d1cf29ff63bf0514f7a93127a69a7d8c924c36bf3dac15a452b5e3bdbefa0a0bd99bdd52a56d3e403ee0e4beb490b183bcaeb",
+        "kind": 45010,
+        "created_at": 102,
+        "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"cancelled\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Choose the values.\",\"questions\":[{\"id\":\"note\",\"label\":\"Note\",\"required\":true,\"type\":\"text\",\"minLength\":1,\"maxLength\":20,\"default\":\"ready\"},{\"id\":\"ratio\",\"label\":\"Ratio\",\"required\":true,\"type\":\"number\",\"minimum\":0,\"maximum\":1},{\"id\":\"count\",\"label\":\"Count\",\"required\":true,\"type\":\"integer\",\"minimum\":1,\"maximum\":5},{\"id\":\"enabled\",\"label\":\"Enabled\",\"required\":true,\"type\":\"boolean\",\"default\":false}],\"closure\":\"stopped\"}",
+        "tags": [
+          [
+            "ar",
+            "1"
+          ],
+          [
+            "d",
+            "12345678-1234-4234-8234-123456789abc"
+          ],
+          [
+            "h",
+            "example-channel"
+          ],
+          [
+            "type",
+            "buzz.agent_prompt"
+          ],
+          [
+            "title",
+            "Question closed: stopped"
+          ],
+          [
+            "op",
+            "update"
+          ],
+          [
+            "root",
+            "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+          ],
+          [
+            "prev",
+            "a8225f1aefbedaf3d56f4a9b2a8b9040bacd1d659ae870a2b35bd4e2f0d68cac"
+          ]
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "state": "cancelled",
+    "revisionId": "f2a27ce6e05e598c495f5d5ea956b5fb1d12b0bd3adce5f52c458227a1f51b04",
+    "closure": "stopped"
+  }
+}

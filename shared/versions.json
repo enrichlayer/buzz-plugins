@@ -11,9 +11,9 @@
       "hash": "dc3eadd386728f04"
     },
     "enrichlayer.coding": {
-      "version": "1.1.4",
+      "version": "1.2.0",
       "legacy": 3,
-      "hash": "9b5bc2d5912b4c93"
+      "hash": "9ac689c0c31907ef"
     },
     "enrichlayer.deck": {
       "version": "1.0.6",

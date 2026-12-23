@@ -3,6 +3,7 @@
 // cancelling publishes the next revision; a permission request binds who may decide it, and an Operator question
 // accepts only the update its asking bridge publishes.
 import { HEX_64, isHex64 } from "./constants";
+import { MAX_REVISIONS, creationOf, recordHistory, withinRecordSize } from "./question-history";
 import { isOneOf, isPlainObject, type JsonObject } from "./standard/json";
 
 export const AGENT_PROMPT_TYPE = "buzz.agent_prompt";
@@ -268,34 +269,51 @@ function permissionRequestKey(raw: JsonObject): string {
   const sort = (value: unknown): unknown => Array.isArray(value) ? value.map(sort) : isPlainObject(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]): [string, unknown] => [key, sort(entry)])) : value;
   return JSON.stringify(sort(request));
 }
-export function resolvePermissionRevision(head: ArtifactRevision, revisions: readonly ArtifactRevision[]): ArtifactRevision | null {
-  if (head.op === "create") return head;
-  const byId = new Map(revisions.map((revision) => [revision.id, revision]));
-  const chain: ArtifactRevision[] = [];
-  let cursor: ArtifactRevision | undefined = head;
-  while (cursor?.op !== "create") {
-    if (chain.length >= 64 || !cursor?.prev) return null;
-    chain.push(cursor);
-    cursor = byId.get(cursor.prev);
-  }
-  if (!cursor) return null;
-  const original = parseAgentPrompt(cursor.content, cursor.pubkey);
-  const permission = parsePermissionRequest(original?.raw.permission);
-  if (original?.state !== "open" || !permission) return null;
+/** What an approval's history comes to: the revision that settles it (its creation while it is open), or why none can be told. */
+export type ApprovalResolution = { revision: ArtifactRevision; full: boolean } | { revision: null; unavailable: "history" | "title" };
+/**
+ * Resolves an approval over its whole history. The first valid settlement counts: the owner's answer or the agent's
+ * cancellation. An Allow under a title other than the creation's cannot count, and nothing after it does; a Deny always counts.
+ */
+export function resolveApproval(head: ArtifactRevision, revisions: readonly ArtifactRevision[]): ApprovalResolution {
+  const unavailable = (reason: "history" | "title"): ApprovalResolution => ({ revision: null, unavailable: reason });
+  const history = recordHistory(head, revisions, { createdTags: true });
+  if (!history || !withinRecordSize(history.creation)) return unavailable("history");
+  const { creation, chain } = history;
+  const original = parseAgentPrompt(creation.content, creation.pubkey);
+  if (original?.state !== "open" || !original.raw.permission) return unavailable("history");
   const request = permissionRequestKey(original.raw);
-  for (const revision of chain.reverse()) {
-    if (revision.op !== "update") continue;
-    const prompt = parseAgentPrompt(revision.content, revision.pubkey);
+  for (const revision of chain) {
+    // parseAgentPrompt checks the signer: the owner of an answer, the agent of a cancellation.
+    const prompt = withinRecordSize(revision) ? parseAgentPrompt(revision.content, revision.pubkey) : null;
     if (!prompt || permissionRequestKey(prompt.raw) !== request) continue;
-    const signer = revision.pubkey.toLowerCase();
-    if (prompt.state === "answered" && signer === permission.ownerPubkey || prompt.state === "cancelled" && signer === permission.agentPubkey) return revision;
+    if (prompt.state === "answered") {
+      return prompt.answer.permission[0] === "Deny" || revision.title === creation.title ? { revision, full: false } : unavailable("title");
+    }
+    // An agent's own cancellation may carry the answer it never got, as null.
+    if (prompt.state === "cancelled" && prompt.raw.answer == null && prompt.raw.answeredBy == null) return { revision, full: false };
   }
-  return cursor;
+  return { revision: creation, full: chain.length >= MAX_REVISIONS };
+}
+export function resolvePermissionRevision(head: ArtifactRevision, revisions: readonly ArtifactRevision[]): ArtifactRevision | null {
+  return resolveApproval(head, revisions).revision;
+}
+/**
+ * Text with every character that cannot be seen, or that turns the text around it, written as its code (\u{202E}).
+ * Line breaks and tabs stay, and a code that is already written out stays as it is.
+ */
+export function visibleText(text: string): string {
+  return text.replace(/[^\n\t ]/gu, (character) => /[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u{2800}]/u.test(character)
+    ? "\\u{" + (character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0") + "}" : character);
 }
 /** An artifact as read: its current head (null when there is none) and its revisions. */
 export type PromptArtifact = {
   head: ArtifactRevision | null;
   revisions: ArtifactRevision[];
+  /** For an approval or a version 2 question: its revisions branch, and none of them is known to be the current one. */
+  forked?: boolean;
+  /** For a version 2 question: the message it is attached to is its agent's own message in this channel. */
+  anchored?: boolean;
   /** For an Operator question: follows the asking session's state lines (readPromptArtifact). */
   subscribeProgress?: (listener: (lines: OperatorStateLine[]) => void) => (() => void) | undefined;
 };
@@ -308,19 +326,27 @@ export type ResolvedArtifactPrompt = {
   permission: PermissionRequest | null;
   resolved: ArtifactRevision | null | undefined;
   prompt: AgentPrompt | null;
+  /** Why an approval's state cannot be told, when it cannot. */
+  unavailable: "history" | "title" | null;
+  /** Whether an open approval has all the revisions it may have, and so takes no answer here. */
+  full: boolean;
 };
-export function resolvedArtifactPrompt(artifact: Pick<PromptArtifact, "head" | "revisions">): ResolvedArtifactPrompt {
-  const creation = artifact.revisions.find((revision) => revision.op === "create") ?? null;
+export function resolvedArtifactPrompt(artifact: Pick<PromptArtifact, "head" | "revisions" | "forked">): ResolvedArtifactPrompt {
+  const creation = (artifact.head && creationOf(artifact.head, artifact.revisions)) ?? artifact.revisions.find((revision) => revision.op === "create") ?? null;
   const original = creation ? parseAgentPrompt(creation.content, creation.pubkey) : null;
   const permission = parsePermissionRequest(original?.raw.permission);
   const operator = operatorOrigin(original);
-  const resolved = !creation || !artifact.head ? null : operator ? operatorRevision(creation, original, artifact.head, artifact.revisions) : permission ? resolvePermissionRevision(artifact.head, artifact.revisions) : artifact.head;
+  const approval: ApprovalResolution | null = !permission || !artifact.head ? null
+    : artifact.forked ? { revision: null, unavailable: "history" } : resolveApproval(artifact.head, artifact.revisions);
+  const resolved = !creation || !artifact.head ? null : operator ? operatorRevision(creation, original, artifact.head, artifact.revisions) : approval ? approval.revision : artifact.head;
   return {
     creation,
     operator,
     permission,
     resolved,
-    prompt: resolved ? parseAgentPrompt(resolved.content, resolved.pubkey) : null
+    prompt: resolved ? parseAgentPrompt(resolved.content, resolved.pubkey) : null,
+    unavailable: approval && !approval.revision ? approval.unavailable : null,
+    full: Boolean(approval?.revision && approval.full)
   };
 }
 /** The blocking round an Operator prompt names (operatorOrigin checked its creation has one). */

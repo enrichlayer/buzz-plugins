@@ -5,7 +5,11 @@ import { parseChoice, type ParsedChoice } from "./choice";
 import { HEX_64 } from "./constants";
 import type { AccessoryProps, ChannelRow, CodingSession, MessageProps } from "./host";
 import type { createLegacyChoice } from "./legacy-choice";
-import { publishPromptArtifact, readPromptArtifact } from "./questions-buzz";
+import { createQuestionControls } from "./question-controls";
+import { ownedRecord } from "./question-record";
+import { createRecordCard } from "./question-record-card";
+import { createQuestionSends, type Outgoing } from "./question-sends";
+import { readPromptArtifact } from "./questions-buzz";
 import { createQuestionCard, hasHead, type HeadedArtifact } from "./questions-card";
 import { AGENT_PROMPT_TYPE, operatorRound, resolvedArtifactPrompt, type PromptArtifact } from "./questions-protocol";
 import { connectionKey, readySession, type CodingRuntime } from "./runtime";
@@ -32,25 +36,33 @@ export function operatorAnchor(message: ChannelRow | null | undefined): Operator
   return null;
 }
 
-export function createPromptViews({ React, h, CodingIcon, useConnection, usePromptChannel }: CodingRuntime,
+/** What was found not to belong to its message: a whole record, or one as of its newest revision. */
+type ForeignTo = "record" | "revision";
+
+export function createPromptViews({ ctx, React, h, CodingIcon, useConnection, usePromptChannel }: CodingRuntime,
   LegacyChoice: ReturnType<typeof createLegacyChoice>) {
   const QuestionCard = createQuestionCard(React, { icon: CodingIcon });
+  const RecordCard = createRecordCard(React, { icon: CodingIcon, controls: createQuestionControls(ctx) });
+  const sends = createQuestionSends(React);
 
-  function ArtifactPromptMessage({ session, artifact, reload, inRound, onStateChange }: {
-    session: CodingSession; artifact: HeadedArtifact; reload(d: string): Promise<PromptArtifact>;
+  function ArtifactPromptMessage({ session, artifact, reload, outgoing, inRound, onStateChange }: {
+    session: CodingSession; artifact: HeadedArtifact; reload(d: string): Promise<PromptArtifact>; outgoing: Outgoing;
     inRound?: boolean; onStateChange?: (state: string | undefined) => void;
   }) {
-    return h(QuestionCard, { viewer: session.viewer, artifact, reload, inRound, onStateChange,
-      publish: (head, content) => publishPromptArtifact(session, head, content) });
+    return h(QuestionCard, { viewer: session.viewer, artifact, reload, outgoing, inRound, onStateChange,
+      publish: (head, content) => sends.publish(session, head, content) });
   }
 
   function useSharedPrompt(session: CodingSession, head: ChannelHead) {
     const [artifact, setArtifact] = React.useState<PromptArtifact | null>(null);
     const [error, setError] = React.useState("");
     const version = React.useRef(0);
+    // A read started from the card compares with the newest head the channel has by then.
+    const newest = React.useRef(head);
+    newest.current = head;
     const reload = React.useCallback(async () => {
       const request = ++version.current;
-      const result = await readPromptArtifact(session, head.h, head.root, head.d);
+      const result = await readPromptArtifact(session, head.h, head.root, head.d, newest.current);
       if (request === version.current) {
         setArtifact(result);
         setError("");
@@ -71,10 +83,23 @@ export function createPromptViews({ React, h, CodingIcon, useConnection, useProm
     return h("p", { style: { margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" } }, children);
   }
 
-  function SharedPrompt({ session, head, anchorMessage, fallback }: {
-    session: CodingSession; head: ChannelHead; anchorMessage?: ChannelRow; fallback?: string;
+  function SharedPrompt({ session, head, message, anchorMessage, fallback, onForeign }: {
+    session: CodingSession; head: ChannelHead; message: ChannelRow; anchorMessage?: ChannelRow; fallback?: string; onForeign?(until: ForeignTo): void;
   }) {
     const { artifact, error, reload } = useSharedPrompt(session, head);
+    const outgoing = sends.useOutgoing(session, head, artifact, reload);
+    const signer = message.signerId ?? message.authorId;
+    const owned = React.useMemo(() => artifact && ownedRecord(artifact), [artifact]);
+    // An owned question speaks for its agent, so it counts only on that agent's own message.
+    const foreign = Boolean(owned && (!owned.signers.length || owned.signers.some((key) => key !== signer)));
+    React.useEffect(() => {
+      // Whose a record is never changes once its creation is read; before that, only until its next revision.
+      if (foreign) onForeign?.(owned?.signers.length ? "record" : "revision");
+    }, [foreign]);
+    const record = artifact && hasHead(artifact) && owned && !foreign && owned.kind !== "approval"
+      ? h(RecordCard, { viewer: session.viewer, artifact, reload, outgoing, problem: error,
+        publish: (base, content) => sends.publish(session, base, content) }) : null;
+    if (record && anchorMessage && owned?.kind === "question") return h(React.Fragment, null, h(AnchorText, null, fallback), record);
     if (anchorMessage) {
       const current = artifact?.head && resolvedArtifactPrompt(artifact);
       // An Operator prompt has its creation, and its round in its operator block (operatorOrigin checked both).
@@ -83,16 +108,21 @@ export function createPromptViews({ React, h, CodingIcon, useConnection, useProm
         return h(AnchorText, null, fallback);
       }
     }
+    if (foreign) return null;
+    if (record) return record;
     if (error) return h("p", { role: "alert" }, `Could not load this question: ${error}`);
     if (!artifact) return h("p", { role: "status" }, "Loading question…");
     if (!hasHead(artifact)) return null;
-    return h(ArtifactPromptMessage, { session, artifact, reload });
+    return h(ArtifactPromptMessage, { session, artifact, reload, outgoing });
   }
 
   function PromptRow({ message, session, prompt, compact, anchor }: {
     message: ChannelRow; session: CodingSession | null; prompt?: ParsedChoice | null; compact?: boolean; anchor?: OperatorAnchor | null;
   }) {
     const channel = usePromptChannel(session, message.channelId);
+    // Questions someone else attached to this message: they are not drawn, and leave the message as it is.
+    const [foreign, setForeign] = React.useState<ReadonlySet<string>>(new Set<string>());
+    const attachment = (head: ChannelHead, until: ForeignTo) => JSON.stringify([message.id, head.d, until === "revision" ? head.id : null]);
     // The artifact's root names the anchor message. A reply's threadRootId
     // instead names the entire conversation and may contain several anchors.
     const anchors = session && channel.anchors.get(message.id);
@@ -100,9 +130,13 @@ export function createPromptViews({ React, h, CodingIcon, useConnection, useProm
     if (anchor) {
       // heads are read only with a session.
       if (!session || heads?.length !== 1 || isOneOf(["restricted", "error"], channel.status)) return h(AnchorText, null, anchor.fallback);
-      return h(SharedPrompt, { key: heads[0].d, session, head: heads[0], anchorMessage: message, fallback: anchor.fallback });
+      return h(SharedPrompt, { key: heads[0].d, session, head: heads[0], message, anchorMessage: message, fallback: anchor.fallback });
     }
-    if (session && heads?.length) return heads.map((head) => h(SharedPrompt, { key: head.d, session, head }));
+    const drawn = heads?.filter((head) => !foreign.has(attachment(head, "record")) && !foreign.has(attachment(head, "revision")));
+    if (session && drawn?.length) {
+      return drawn.map((head) => h(SharedPrompt, { key: head.d, session, head, message,
+        onForeign: (until) => setForeign((known) => new Set([...known, attachment(head, until)])) }));
+    }
     if (!prompt) return null;
     if (session && channel.status === "restricted") return h("p", { role: "status" }, "Access to this question changed.");
     if (session && channel.status === "loading") {

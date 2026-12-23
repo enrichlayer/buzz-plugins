@@ -231,6 +231,23 @@ const SENDS = [
       return outbox.sent;
     },
   },
+  {
+    // The owner's answer to a version 2 question and the owner's Decline, from the example records of the format.
+    id: "coding/question-record-answer", sites: [["coding/src/questions-buzz.ts", "outbox.send({ kind: ARTIFACT_KIND, content, tags: buildArtifactUpdateTags(head) })"]],
+    inputs: async () => {
+      const [coding, records] = await Promise.all([plugin("coding"), source("coding/src/question-record.ts")]);
+      const outbox = capturingOutbox();
+      for (const name of ["form-values", "link-declined"]) {
+        const example = JSON.parse(read(`coding/test/fixtures/question-records/${name}.json`));
+        const { creation } = example.saved;
+        const record = records.parseQuestionRecord(creation.content, creation.pubkey);
+        const content = example.expected.answer ? records.buildRecordAnswer(record, example.expected.answer) : records.buildRecordDecline(record);
+        assert.equal(content, example.history.head.content, `${name}: the content the example record has`);
+        await coding.publishPromptArtifact({ viewer: record.owner, outbox }, coding.parseArtifactRevision(creation), content, 1000);
+      }
+      return outbox.sent;
+    },
+  },
   atSite("coding/evidence-reply", "coding/src/evidence-views.ts", "session.messages.reply(channelId, root, content, mentions, [], row.id, [], {}, item.url)",
     () => ({ channelId: CHANNEL, root: hex(1), content: "[0:05] The button overlaps the label.", mentions: [OTHER], row: { id: hex(3) }, item: { url: "https://media.example.com/capture.webm" } })),
   ...["session.messages.reply(message.channelId, root, content, recipients, [], message.id)", "session.messages.reply(message.channelId, root, content, recipients)"]

@@ -1,0 +1,255 @@
+{
+  "name": "form-typed",
+  "context": {
+    "recordId": "12345678-1234-4234-8234-123456789abc",
+    "channel": "example-channel",
+    "root": "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680",
+    "ownerPubkey": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+    "agentPubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+    "title": "Agent question"
+  },
+  "request": {
+    "kind": "form",
+    "message": "Choose the values.",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "note": {
+          "type": "string",
+          "title": "Note",
+          "minLength": 1,
+          "maxLength": 20,
+          "default": "ready"
+        },
+        "ratio": {
+          "type": "number",
+          "title": "Ratio",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "count": {
+          "type": "integer",
+          "title": "Count",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "enabled": {
+          "type": "boolean",
+          "title": "Enabled",
+          "default": false
+        }
+      },
+      "required": [
+        "note",
+        "ratio",
+        "count",
+        "enabled"
+      ]
+    }
+  },
+  "ending": {
+    "state": "answered",
+    "answer": {
+      "note": "typed",
+      "ratio": 1,
+      "count": 5,
+      "enabled": true
+    },
+    "source": "typed",
+    "typedReply": {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "pubkey": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f"
+    }
+  },
+  "saved": {
+    "creation": {
+      "id": "a8225f1aefbedaf3d56f4a9b2a8b9040bacd1d659ae870a2b35bd4e2f0d68cac",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "0f5e2e7124f747e3008510ae7fe9c2ce9a4c7d004641fb78c2f8794f5928e0848c2e6e6469d7e01d322ede57db2a0e0f5da809c5c19d41e41912b3b4f27793a1",
+      "kind": 45010,
+      "created_at": 101,
+      "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"open\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Choose the values.\",\"questions\":[{\"id\":\"note\",\"label\":\"Note\",\"required\":true,\"type\":\"text\",\"minLength\":1,\"maxLength\":20,\"default\":\"ready\"},{\"id\":\"ratio\",\"label\":\"Ratio\",\"required\":true,\"type\":\"number\",\"minimum\":0,\"maximum\":1},{\"id\":\"count\",\"label\":\"Count\",\"required\":true,\"type\":\"integer\",\"minimum\":1,\"maximum\":5},{\"id\":\"enabled\",\"label\":\"Enabled\",\"required\":true,\"type\":\"boolean\",\"default\":false}]}",
+      "tags": [
+        [
+          "ar",
+          "1"
+        ],
+        [
+          "d",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "h",
+          "example-channel"
+        ],
+        [
+          "type",
+          "buzz.agent_prompt"
+        ],
+        [
+          "title",
+          "Agent question"
+        ],
+        [
+          "op",
+          "create"
+        ],
+        [
+          "root",
+          "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+        ]
+      ]
+    },
+    "anchor": {
+      "id": "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "7c383230eaaa62e4170f5d3b195bcd22d490ee6f04bea4e3df230533990aadb25dc656041b1f19151bf1d0ff578df1ecd6a62a219a2aa8c652237892be63375e",
+      "kind": 9,
+      "created_at": 100,
+      "content": "Please answer the attached question.",
+      "tags": [
+        [
+          "h",
+          "example-channel"
+        ]
+      ]
+    }
+  },
+  "history": {
+    "head": {
+      "id": "6874f1d24024b8b0a18fac91235a09bf4a34da26a1d4673a28afb8c582c1f212",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "527e30a68943e215badd25f71fd949596fe73c1ea7a86d9005b1517b0e550057cce40ce15449f705fb54a6d4a9e825ce9057ce3687fb5c6e0e3a17c0af3da575",
+      "kind": 45010,
+      "created_at": 102,
+      "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"answered\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Choose the values.\",\"questions\":[{\"id\":\"note\",\"label\":\"Note\",\"required\":true,\"type\":\"text\",\"minLength\":1,\"maxLength\":20,\"default\":\"ready\"},{\"id\":\"ratio\",\"label\":\"Ratio\",\"required\":true,\"type\":\"number\",\"minimum\":0,\"maximum\":1},{\"id\":\"count\",\"label\":\"Count\",\"required\":true,\"type\":\"integer\",\"minimum\":1,\"maximum\":5},{\"id\":\"enabled\",\"label\":\"Enabled\",\"required\":true,\"type\":\"boolean\",\"default\":false}],\"answeredBy\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"source\":\"typed\",\"typedReply\":{\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"pubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\"},\"answer\":{\"note\":\"typed\",\"ratio\":1,\"count\":5,\"enabled\":true}}",
+      "tags": [
+        [
+          "ar",
+          "1"
+        ],
+        [
+          "d",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "h",
+          "example-channel"
+        ],
+        [
+          "type",
+          "buzz.agent_prompt"
+        ],
+        [
+          "title",
+          "Agent question"
+        ],
+        [
+          "op",
+          "update"
+        ],
+        [
+          "root",
+          "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+        ],
+        [
+          "prev",
+          "a8225f1aefbedaf3d56f4a9b2a8b9040bacd1d659ae870a2b35bd4e2f0d68cac"
+        ]
+      ]
+    },
+    "revisions": [
+      {
+        "id": "a8225f1aefbedaf3d56f4a9b2a8b9040bacd1d659ae870a2b35bd4e2f0d68cac",
+        "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "sig": "0f5e2e7124f747e3008510ae7fe9c2ce9a4c7d004641fb78c2f8794f5928e0848c2e6e6469d7e01d322ede57db2a0e0f5da809c5c19d41e41912b3b4f27793a1",
+        "kind": 45010,
+        "created_at": 101,
+        "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"open\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Choose the values.\",\"questions\":[{\"id\":\"note\",\"label\":\"Note\",\"required\":true,\"type\":\"text\",\"minLength\":1,\"maxLength\":20,\"default\":\"ready\"},{\"id\":\"ratio\",\"label\":\"Ratio\",\"required\":true,\"type\":\"number\",\"minimum\":0,\"maximum\":1},{\"id\":\"count\",\"label\":\"Count\",\"required\":true,\"type\":\"integer\",\"minimum\":1,\"maximum\":5},{\"id\":\"enabled\",\"label\":\"Enabled\",\"required\":true,\"type\":\"boolean\",\"default\":false}]}",
+        "tags": [
+          [
+            "ar",
+            "1"
+          ],
+          [
+            "d",
+            "12345678-1234-4234-8234-123456789abc"
+          ],
+          [
+            "h",
+            "example-channel"
+          ],
+          [
+            "type",
+            "buzz.agent_prompt"
+          ],
+          [
+            "title",
+            "Agent question"
+          ],
+          [
+            "op",
+            "create"
+          ],
+          [
+            "root",
+            "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+          ]
+        ]
+      },
+      {
+        "id": "6874f1d24024b8b0a18fac91235a09bf4a34da26a1d4673a28afb8c582c1f212",
+        "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "sig": "527e30a68943e215badd25f71fd949596fe73c1ea7a86d9005b1517b0e550057cce40ce15449f705fb54a6d4a9e825ce9057ce3687fb5c6e0e3a17c0af3da575",
+        "kind": 45010,
+        "created_at": 102,
+        "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"answered\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Choose the values.\",\"questions\":[{\"id\":\"note\",\"label\":\"Note\",\"required\":true,\"type\":\"text\",\"minLength\":1,\"maxLength\":20,\"default\":\"ready\"},{\"id\":\"ratio\",\"label\":\"Ratio\",\"required\":true,\"type\":\"number\",\"minimum\":0,\"maximum\":1},{\"id\":\"count\",\"label\":\"Count\",\"required\":true,\"type\":\"integer\",\"minimum\":1,\"maximum\":5},{\"id\":\"enabled\",\"label\":\"Enabled\",\"required\":true,\"type\":\"boolean\",\"default\":false}],\"answeredBy\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"source\":\"typed\",\"typedReply\":{\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"pubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\"},\"answer\":{\"note\":\"typed\",\"ratio\":1,\"count\":5,\"enabled\":true}}",
+        "tags": [
+          [
+            "ar",
+            "1"
+          ],
+          [
+            "d",
+            "12345678-1234-4234-8234-123456789abc"
+          ],
+          [
+            "h",
+            "example-channel"
+          ],
+          [
+            "type",
+            "buzz.agent_prompt"
+          ],
+          [
+            "title",
+            "Agent question"
+          ],
+          [
+            "op",
+            "update"
+          ],
+          [
+            "root",
+            "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+          ],
+          [
+            "prev",
+            "a8225f1aefbedaf3d56f4a9b2a8b9040bacd1d659ae870a2b35bd4e2f0d68cac"
+          ]
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "state": "answered",
+    "revisionId": "6874f1d24024b8b0a18fac91235a09bf4a34da26a1d4673a28afb8c582c1f212",
+    "source": "typed",
+    "answer": {
+      "note": "typed",
+      "ratio": 1,
+      "count": 5,
+      "enabled": true
+    }
+  }
+}

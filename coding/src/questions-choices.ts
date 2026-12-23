@@ -6,12 +6,16 @@ import { MAX_OTHER_ARTIFACT_ANSWER, type PromptQuestion } from "./questions-prot
 
 /** What a person has picked for one question so far. */
 export type QuestionDraft = { selected: string[]; otherSelected: boolean; otherText: string };
+/** An option to choose, picked by its value where it has one (its label may then repeat), else by its label. */
+export type ChoiceOption = PromptQuestion["options"][number] & { value?: string };
 export type AnswerChoicesProps = {
-  question: PromptQuestion;
+  question: Omit<PromptQuestion, "options"> & { options: readonly ChoiceOption[] };
   draft: QuestionDraft;
   disabled?: boolean;
   lettered?: boolean;
-  onPick(label: string): void;
+  /** Names the group for a screen reader, where the question is not the card's only one. */
+  groupLabel?: string;
+  onPick(key: string): void;
   onChooseWritten(on: boolean): void;
   onWrite(text: string): void;
 };
@@ -24,9 +28,13 @@ export function operatorOptionText(label: string, index: number): string {
   const prefix = /^([a-i])[.):]\s+(.+)$/is.exec(text);
   return prefix && prefix[1].toUpperCase() === optionLetter(index) ? prefix[2] : text;
 }
+/** What a draft holds for a picked option. */
+export function optionKey(option: ChoiceOption): string {
+  return option.value ?? option.label;
+}
 export function createAnswerChoices(React: typeof ReactNamespace): (props: AnswerChoicesProps) => ReactElement {
   const h = React.createElement;
-  return function AnswerChoices({ question, draft, disabled = false, lettered = false, onPick, onChooseWritten, onWrite }: AnswerChoicesProps) {
+  return function AnswerChoices({ question, draft, disabled = false, lettered = false, groupLabel, onPick, onChooseWritten, onWrite }: AnswerChoicesProps) {
     const controlId = React.useId();
     const singleRadio = lettered && !question.multiSelect;
     const selectingWithArrows = React.useRef(false);
@@ -51,8 +59,8 @@ export function createAnswerChoices(React: typeof ReactNamespace): (props: Answe
       if (next === question.options.length) {
         selectingWithArrows.current = !draft.otherSelected;
         onChooseWritten(true);
-      } else if (!draft.selected.includes(question.options[next].label)) {
-        onPick(question.options[next].label);
+      } else if (!draft.selected.includes(optionKey(question.options[next]))) {
+        onPick(optionKey(question.options[next]));
       }
     }
     return h(
@@ -62,17 +70,17 @@ export function createAnswerChoices(React: typeof ReactNamespace): (props: Answe
         "div",
         {
           role: question.multiSelect ? "group" : "radiogroup",
-          "aria-label": question.multiSelect ? "Choose one or more answers" : "Choose an answer",
+          "aria-label": groupLabel ?? (question.multiSelect ? "Choose one or more answers" : "Choose an answer"),
           className: "el-choice-question-options",
           onKeyDown: moveRadio
         },
         question.options.map((option, optionIndex) => {
-          const checked = draft.selected.includes(option.label);
+          const checked = draft.selected.includes(optionKey(option));
           const optionId = `${controlId}-option-${optionIndex}`;
           const describedBy = [option.description && `${optionId}-description`, option.preview && `${optionId}-preview`].filter(Boolean).join(" ");
           return h(
             "div",
-            { key: option.label, className: "el-choice-option-wrap" },
+            { key: optionKey(option), className: "el-choice-option-wrap" },
             h(
               "button",
               {
@@ -85,7 +93,7 @@ export function createAnswerChoices(React: typeof ReactNamespace): (props: Answe
                 "data-selected": checked ? "true" : void 0,
                 disabled,
                 onClick: () => {
-                  if (!singleRadio || !checked) onPick(option.label);
+                  if (!singleRadio || !checked) onPick(optionKey(option));
                 }
               },
               lettered ? h("span", { className: "el-operator-letter" }, optionLetter(optionIndex) + ".") : null,

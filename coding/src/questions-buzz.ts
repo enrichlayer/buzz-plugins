@@ -3,6 +3,8 @@
 // its round's thread, and publishing the next revision through the outbox.
 import { HEX_64 } from "./constants";
 import type { CodingSession, EventView, Outbox } from "./host";
+import { MAX_REVISIONS, creationOf, currentHead } from "./question-history";
+import { ownedCreation } from "./question-record";
 import {
   AGENT_PROMPT_TYPE,
   ARTIFACT_KIND,
@@ -12,6 +14,7 @@ import {
   parseAgentPrompt,
   parseArtifactRevision,
   selectArtifactHead,
+  singleArtifactTag,
   type ArtifactRevision,
   type OperatorStateLine,
   type PromptArtifact,
@@ -39,7 +42,13 @@ export async function readConfirmed(session: ConfirmedReader, filters: readonly 
   if (session.readRemote) return session.readRemote(filters, { fresh: true });
   return (await session.read(filters, { fresh: true })).filter(deliveredEvent);
 }
-export async function readPromptArtifact(session: ArtifactSession, channelId: string, rootId: string, d: string | null = null): Promise<PromptArtifact> {
+/** Whether the message at rootId is signer's own kind 9 message in this channel: what a version 2 question is attached to. */
+async function readAnchored(session: ConfirmedReader, channelId: string, rootId: string, signer: string): Promise<boolean> {
+  const events = await readConfirmed(session, [{ kinds: [9], ids: [rootId], "#h": [channelId], limit: 1 }]);
+  return events.some((event) => event.id === rootId && event.kind === 9 && event.pubkey === signer && singleArtifactTag(event, "h") === channelId);
+}
+/** Reads a question and its revisions. current is the channel's current revision, where the caller has it. */
+export async function readPromptArtifact(session: ArtifactSession, channelId: string, rootId: string, d: string | null = null, current?: ArtifactRevision): Promise<PromptArtifact> {
   if (!d) {
     const events2 = await readConfirmed(session, [{
       kinds: [ARTIFACT_KIND],
@@ -55,9 +64,18 @@ export async function readPromptArtifact(session: ArtifactSession, channelId: st
     [d] = ids;
   }
   const events = await readConfirmed(session, [
-    { kinds: [ARTIFACT_KIND], "#h": [channelId], "#d": [d], artifact: "history", limit: 64 }
+    { kinds: [ARTIFACT_KIND], "#h": [channelId], "#d": [d], artifact: "history", limit: MAX_REVISIONS + 1 }
   ]);
   const revisions = events.map(parseArtifactRevision).filter((revision): revision is ArtifactRevision => revision?.d === d && revision.type === AGENT_PROMPT_TYPE && revision.h === channelId);
+  // An owned question is read as its whole chain, up to the channel's own current revision when the read lags behind it.
+  const known = current?.d === d && !revisions.some((revision) => revision.id === current.id) ? [...revisions, current] : revisions;
+  const newest = currentHead(known, current);
+  const owned = (newest && creationOf(newest, known)) ?? known.find((revision) => revision.op === "create");
+  const kind = ownedCreation(owned);
+  if (owned && kind) {
+    return { head: newest ?? owned, revisions: known, forked: !newest,
+      ...kind === "question" ? { anchored: await readAnchored(session, channelId, rootId, owned.pubkey) } : {} };
+  }
   const head = selectArtifactHead(revisions, d);
   const artifact: PromptArtifact = { head: head?.root === rootId ? head : null, revisions };
   const creation = revisions.find((r): r is RootedRevision => r.op === "create" && r.root === rootId);
@@ -187,7 +205,8 @@ export function waitForOutboxDelivery(outbox: DeliveryOutbox, send: () => string
     }
   });
 }
-export async function publishPromptArtifact(session: PublishingSession, head: ArtifactRevision | null | undefined, content: string, timeoutMs?: number): Promise<string | undefined> {
+export async function publishPromptArtifact(session: PublishingSession, head: ArtifactRevision | null | undefined, content: string, timeoutMs?: number,
+  onQueued?: (id: string) => void): Promise<string | undefined> {
   if (!head || !session.viewer) throw new Error("A connected Buzz identity is required.");
   // A session that cannot sign (no writer) has no outbox: it cannot publish an answer either.
   const outbox = session.outbox;
@@ -198,6 +217,7 @@ export async function publishPromptArtifact(session: PublishingSession, head: Ar
   try {
     return await waitForOutboxDelivery(outbox, () => {
       id = outbox.send({ kind: ARTIFACT_KIND, content, tags: buildArtifactUpdateTags(head) });
+      onQueued?.(id);
       return id;
     }, timeoutMs);
   } catch (cause) {

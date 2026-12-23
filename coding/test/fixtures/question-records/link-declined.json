@@ -1,0 +1,204 @@
+{
+  "name": "link-declined",
+  "context": {
+    "recordId": "12345678-1234-4234-8234-123456789abc",
+    "channel": "example-channel",
+    "root": "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680",
+    "ownerPubkey": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+    "agentPubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+    "title": "Agent question"
+  },
+  "request": {
+    "kind": "link",
+    "message": "Agree to open this address?",
+    "url": "https://example.invalid:8443/path?full=yes#section"
+  },
+  "ending": {
+    "state": "declined"
+  },
+  "saved": {
+    "creation": {
+      "id": "f3e72ab622368a1d5e8ae505b325e52ddf70fd4602620a305630afb93b973129",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "5b5f9094ee1e57312c684a12c7b2e5163f11d03fdfa9d3263d3fba8e9bc7f0a22c01ef14a193450344cc0755c5995e3d0cd5383f65eea4404d51a1f638d3219f",
+      "kind": 45010,
+      "created_at": 101,
+      "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"open\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Agree to open this address?\",\"link\":{\"url\":\"https://example.invalid:8443/path?full=yes#section\",\"host\":\"example.invalid:8443\"}}",
+      "tags": [
+        [
+          "ar",
+          "1"
+        ],
+        [
+          "d",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "h",
+          "example-channel"
+        ],
+        [
+          "type",
+          "buzz.agent_prompt"
+        ],
+        [
+          "title",
+          "Agent question"
+        ],
+        [
+          "op",
+          "create"
+        ],
+        [
+          "root",
+          "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+        ]
+      ]
+    },
+    "anchor": {
+      "id": "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "7c383230eaaa62e4170f5d3b195bcd22d490ee6f04bea4e3df230533990aadb25dc656041b1f19151bf1d0ff578df1ecd6a62a219a2aa8c652237892be63375e",
+      "kind": 9,
+      "created_at": 100,
+      "content": "Please answer the attached question.",
+      "tags": [
+        [
+          "h",
+          "example-channel"
+        ]
+      ]
+    }
+  },
+  "history": {
+    "head": {
+      "id": "8ed2fa9ab643045b83c3286fc2c8ae9adfaf5991b6e226386aab3e40ba09708f",
+      "pubkey": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+      "sig": "5f696edb58cfc39aaed0e17029cfdee7303650cf2eaed3c787609e3cf03efd2b03d4fb37fd58b7a1e3035d90f57760a1832350f925dae8ae5324985b0eea0892",
+      "kind": 45010,
+      "created_at": 102,
+      "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"declined\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Agree to open this address?\",\"link\":{\"url\":\"https://example.invalid:8443/path?full=yes#section\",\"host\":\"example.invalid:8443\"},\"answeredBy\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\"}",
+      "tags": [
+        [
+          "ar",
+          "1"
+        ],
+        [
+          "d",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "h",
+          "example-channel"
+        ],
+        [
+          "type",
+          "buzz.agent_prompt"
+        ],
+        [
+          "title",
+          "Agent question"
+        ],
+        [
+          "op",
+          "update"
+        ],
+        [
+          "root",
+          "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+        ],
+        [
+          "prev",
+          "f3e72ab622368a1d5e8ae505b325e52ddf70fd4602620a305630afb93b973129"
+        ]
+      ]
+    },
+    "revisions": [
+      {
+        "id": "f3e72ab622368a1d5e8ae505b325e52ddf70fd4602620a305630afb93b973129",
+        "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "sig": "5b5f9094ee1e57312c684a12c7b2e5163f11d03fdfa9d3263d3fba8e9bc7f0a22c01ef14a193450344cc0755c5995e3d0cd5383f65eea4404d51a1f638d3219f",
+        "kind": 45010,
+        "created_at": 101,
+        "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"open\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Agree to open this address?\",\"link\":{\"url\":\"https://example.invalid:8443/path?full=yes#section\",\"host\":\"example.invalid:8443\"}}",
+        "tags": [
+          [
+            "ar",
+            "1"
+          ],
+          [
+            "d",
+            "12345678-1234-4234-8234-123456789abc"
+          ],
+          [
+            "h",
+            "example-channel"
+          ],
+          [
+            "type",
+            "buzz.agent_prompt"
+          ],
+          [
+            "title",
+            "Agent question"
+          ],
+          [
+            "op",
+            "create"
+          ],
+          [
+            "root",
+            "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+          ]
+        ]
+      },
+      {
+        "id": "8ed2fa9ab643045b83c3286fc2c8ae9adfaf5991b6e226386aab3e40ba09708f",
+        "pubkey": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "sig": "5f696edb58cfc39aaed0e17029cfdee7303650cf2eaed3c787609e3cf03efd2b03d4fb37fd58b7a1e3035d90f57760a1832350f925dae8ae5324985b0eea0892",
+        "kind": 45010,
+        "created_at": 102,
+        "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"declined\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Agree to open this address?\",\"link\":{\"url\":\"https://example.invalid:8443/path?full=yes#section\",\"host\":\"example.invalid:8443\"},\"answeredBy\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\"}",
+        "tags": [
+          [
+            "ar",
+            "1"
+          ],
+          [
+            "d",
+            "12345678-1234-4234-8234-123456789abc"
+          ],
+          [
+            "h",
+            "example-channel"
+          ],
+          [
+            "type",
+            "buzz.agent_prompt"
+          ],
+          [
+            "title",
+            "Agent question"
+          ],
+          [
+            "op",
+            "update"
+          ],
+          [
+            "root",
+            "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+          ],
+          [
+            "prev",
+            "f3e72ab622368a1d5e8ae505b325e52ddf70fd4602620a305630afb93b973129"
+          ]
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "state": "declined",
+    "revisionId": "8ed2fa9ab643045b83c3286fc2c8ae9adfaf5991b6e226386aab3e40ba09708f",
+    "source": "card"
+  }
+}

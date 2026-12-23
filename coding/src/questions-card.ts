@@ -4,7 +4,12 @@
 import type * as ReactNamespace from "react";
 import type { ComponentType, KeyboardEvent, ReactElement } from "react";
 import { errorMessageOr } from "./json";
+import { dropHeldKey, dropRepeatedClick } from "./one-press";
+import { createDrafts } from "./question-drafts";
+import { TOO_LARGE, fitsOutbox } from "./question-record";
+import { OUTGOING_TEXT, failureText, type Outgoing } from "./question-sends";
 import { createAnswerChoices, operatorOptionText, type QuestionDraft } from "./questions-choices";
+import { createQuestionTabs } from "./questions-tabs";
 import {
   buildAnsweredContent,
   isArtifactConflict,
@@ -12,6 +17,7 @@ import {
   operatorDisplayState,
   resolvedArtifactPrompt,
   typedReplyAuthor,
+  visibleText,
   type ArtifactRevision,
   type OperatorStateLine,
   type PromptAnswer,
@@ -25,6 +31,11 @@ export type HeadedArtifact = PromptArtifact & { head: ArtifactRevision };
 export function hasHead(artifact: PromptArtifact): artifact is HeadedArtifact {
   return Boolean(artifact.head);
 }
+/** Why an approval offers no decision, and what to do instead. */
+const UNAVAILABLE = {
+  history: "This permission request is unavailable: its full history could not be read. Reply in the thread instead.",
+  title: "This permission request is unavailable: it was allowed after its title was changed, so the answer does not count. Reply in the thread instead."
+};
 export type QuestionCardOptions = { icon?: ComponentType };
 export type QuestionCardProps = {
   viewer: string | undefined;
@@ -33,6 +44,8 @@ export type QuestionCardProps = {
   publish(head: ArtifactRevision, content: string): Promise<unknown>;
   /** Reads the artifact `d` again. */
   reload(d: string): Promise<PromptArtifact>;
+  /** What became of the answer this person last sent. */
+  outgoing: Outgoing;
   inRound?: boolean | undefined;
   onStateChange?: ((state: string | undefined) => void) | undefined;
 };
@@ -40,6 +53,8 @@ export type QuestionCardProps = {
 export function createQuestionCard(React: typeof ReactNamespace, { icon }: QuestionCardOptions = {}): (props: QuestionCardProps) => ReactElement {
   const h = React.createElement;
   const AnswerChoices = createAnswerChoices(React);
+  const QuestionTabs = createQuestionTabs(React);
+  const useDrafts = createDrafts<QuestionDraft>(React);
   function Progress({ lines }: { lines: readonly OperatorStateLine[] }) {
     return h(
       "details",
@@ -66,8 +81,11 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
       h("p", { className: "el-operator-context" }, question.question)
     );
   }
-  return function QuestionCard({ viewer, artifact, publish, reload, inRound = false, onStateChange }: QuestionCardProps) {
-    const { creation, permission, operator, resolved, prompt } = resolvedArtifactPrompt(artifact);
+  return function QuestionCard({ viewer, artifact, publish, reload, outgoing, inRound = false, onStateChange }: QuestionCardProps) {
+    const { creation, permission, operator, resolved, prompt, unavailable, full } = resolvedArtifactPrompt(artifact);
+    // An answer to an approval counts only under the title it was created with, whatever a later revision says.
+    const base = permission && creation ? { ...artifact.head, title: creation.title } : artifact.head;
+    const shown = (text: string) => permission ? visibleText(text) : text;
     const [observed, setObserved] = React.useState<{ artifact: PromptArtifact; lines: OperatorStateLine[] } | null>(null);
     React.useEffect(() => {
       return artifact.subscribeProgress?.((lines) => setObserved({ artifact, lines }));
@@ -79,7 +97,8 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
     }, [onStateChange, state]);
     const promptControlId = React.useId();
     const [activeIndex, setActiveIndex] = React.useState(0);
-    const [drafts, setDrafts] = React.useState<Record<string, QuestionDraft | undefined>>({});
+    // As before, a change of the question starts it empty again.
+    const [drafts, keepDraft] = useDrafts(creation && `${viewer}/${creation.id}`, resolved?.id ?? "", Boolean(prompt && prompt.state !== "open"));
     const [sending, setSending] = React.useState(false);
     const [error, setError] = React.useState("");
     const [lostRace, setLostRace] = React.useState(false);
@@ -90,7 +109,6 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
     const focusOptionRef = React.useRef(false);
     React.useEffect(() => {
       setActiveIndex(0);
-      setDrafts({});
       setError("");
       setSending(false);
     }, [resolved?.id]);
@@ -102,8 +120,13 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
       focusOptionRef.current = false;
       cardRef.current?.querySelector<HTMLElement>("[data-question-option][aria-checked=true], [data-question-option]")?.focus();
     }, [activeIndex]);
+    const waiting = sending ? null : outgoing.state;
+    React.useEffect(() => {
+      // What became of the answer replaces the reason the card stopped waiting for it.
+      if (waiting) setError("");
+    }, [waiting]);
     async function submit(answer: PromptAnswer) {
-      if (!prompt || prompt.state !== "open" || savingRef.current) return;
+      if (!prompt || prompt.state !== "open" || savingRef.current || outgoing.state) return;
       if (permission && permission.ownerPubkey !== viewer) {
         setError("Only the agent's owner can decide this permission request.");
         return;
@@ -113,7 +136,9 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
       setSending(true);
       setError("");
       try {
-        await publish(artifact.head, buildAnsweredContent(prompt, answer, viewer));
+        const content = buildAnsweredContent(prompt, answer, viewer);
+        if (!fitsOutbox(base, content)) throw new Error(TOO_LARGE);
+        await publish(base, content);
         await reload(artifact.head.d);
       } catch (cause) {
         if (isArtifactConflict(cause)) {
@@ -140,13 +165,13 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
       }
     }
     async function cancel() {
-      if (!prompt || prompt.state !== "open" || savingRef.current || creation?.pubkey !== viewer) return;
+      if (!prompt || prompt.state !== "open" || savingRef.current || outgoing.state || creation?.pubkey !== viewer) return;
       savingRef.current = true;
       setSending(true);
       setError("");
       try {
         const { answer: _answer, answeredBy: _answeredBy, ...request } = prompt.raw;
-        await publish(artifact.head, JSON.stringify({ ...request, state: "cancelled" }));
+        await publish(base, JSON.stringify({ ...request, state: "cancelled" }));
         await reload(artifact.head.d);
       } catch (cause) {
         setError(errorMessageOr(cause, "Could not cancel this question."));
@@ -159,8 +184,8 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
       return h(
         "article",
         { "data-el-choice": "" },
-        h("p", { role: "status" }, artifact.head?.title ?? "Question"),
-        h("p", { role: "alert" }, "This question cannot be shown safely in this version of Buzz.")
+        h("p", { role: "status" }, shown(base?.title ?? "Question")),
+        h("p", { role: "alert" }, unavailable ? UNAVAILABLE[unavailable] : "This question cannot be shown safely in this version of Buzz.")
       );
     }
     if (prompt.state === "cancelled" || prompt.state === "open" && state !== "open") {
@@ -168,7 +193,7 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
         "article",
         { "data-el-choice": "", "data-operator-question": operator ? "closed" : void 0 },
         h("p", { role: "status", className: "el-choice-title" }, icon ? h(icon) : null, permission ? "Permission cancelled" : state === "cancelled" ? "Question cancelled" : state === "answered" ? "Answer recorded" : "Question closed"),
-        operator ? h("details", { className: "el-operator-details" }, h("summary", null, "View original question"), h("p", null, prompt.questions[0].question)) : h("p", null, artifact.head.title),
+        operator ? h("details", { className: "el-operator-details" }, h("summary", null, "View original question"), h("p", null, prompt.questions[0].question)) : h("p", null, permission ? shown(resolved?.title ?? "") : artifact.head.title),
         operator && stateLines?.length ? h(Progress, { lines: stateLines }) : null
       );
     }
@@ -217,7 +242,7 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
           return h(
             "div",
             { key: question.id },
-            h("dt", null, question.question),
+            h("dt", null, shown(question.question)),
             h("dd", null, (prompt.answer[question.id] ?? []).map((choice) => h("span", { key: choice }, labels.has(choice) ? choice : `Other: ${choice}`)))
           );
         }))
@@ -232,9 +257,10 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
       return choices;
     };
     const complete = prompt.questions.every((question) => isValidQuestionAnswer(question, answerFor(question)));
-    const canAnswer = Boolean(viewer) && (!permission || permission.ownerPubkey === viewer);
-    const disabled = sending || !canAnswer;
-    const setDraft = (question: PromptQuestion, next: QuestionDraft) => setDrafts((current) => ({ ...current, [question.id]: next }));
+    const canAnswer = Boolean(viewer) && !full && (!permission || permission.ownerPubkey === viewer);
+    const disabled = sending || waiting !== null || !canAnswer;
+    const setDraft = (question: PromptQuestion, next: QuestionDraft) => keepDraft(question.id, next);
+    const alert = error || (outgoing.failure === null ? "" : failureText(outgoing.failure));
     const goTo = (index: number) => {
       setActiveIndex(index);
       focusOptionRef.current = true;
@@ -255,7 +281,7 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
       void submit(answer);
     };
     const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-      if (disabled || event.altKey) return;
+      if (dropHeldKey(event) || disabled || event.altKey) return;
       // A keydown in the card targets an element in it (the DOM types any event's target as EventTarget).
       const target = event.target as HTMLElement;
       if (target.hasAttribute("data-question-other") && !((event.metaKey || event.ctrlKey) && event.key === "Enter")) return;
@@ -311,7 +337,7 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
       { type: "button", "data-primary": "", disabled: disabled || !complete, onClick: submitIfReady },
       sending ? "Saving…" : permission ? "Send decision" : operator ? "Send answer" : "Submit answer"
     );
-    const cancelButton = creation?.pubkey === viewer ? h("button", { type: "button", disabled: sending, onClick: () => void cancel() }, "Cancel question") : null;
+    const cancelButton = creation?.pubkey === viewer ? h("button", { type: "button", disabled: sending || waiting !== null, onClick: () => void cancel() }, "Cancel question") : null;
     const shortcuts = h("span", null, prompt.questions.length > 1 ? "Number keys pick · Tab changes question · Ctrl/⌘+Enter submits" : operator ? "Letter keys select · Ctrl/⌘+Enter sends" : "Number keys pick · Ctrl/⌘+Enter submits");
     return h(
       "article",
@@ -320,25 +346,17 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
         "data-operator-question": operator ? "open" : void 0,
         "aria-label": permission ? "Permission request" : `Question: ${active.header}`,
         onKeyDown,
+        onClickCapture: dropRepeatedClick,
         ref: cardRef
       },
       operator && stateLines?.length ? h(Progress, { lines: stateLines }) : null,
-      prompt.questions.length > 1 ? h(
-        "div",
-        { role: "tablist", "aria-label": "Questions", "data-segments": "", className: "el-choice-tabs" },
-        prompt.questions.map((question, index) => h("button", {
-          key: question.id,
-          type: "button",
-          role: "tab",
-          id: `${promptControlId}-tab-${index}`,
-          "aria-selected": index === activeIndex,
-          "aria-controls": `${promptControlId}-panel`,
-          tabIndex: index === activeIndex ? 0 : -1,
-          disabled,
-          onClick: () => goTo(index),
-          "aria-label": `${question.header}${isValidQuestionAnswer(question, answerFor(question)) ? ", answered" : ""}`
-        }, isValidQuestionAnswer(question, answerFor(question)) ? h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, "aria-hidden": true }, h("path", { d: "m5 12 4 4L19 6" })) : null, question.header))
-      ) : null,
+      prompt.questions.length > 1 ? h(QuestionTabs, {
+        tabs: prompt.questions.map((question) => ({ id: question.id, header: question.header, answered: isValidQuestionAnswer(question, answerFor(question)) })),
+        active: activeIndex,
+        disabled,
+        controlId: promptControlId,
+        onSelect: goTo
+      }) : null,
       h(
         "section",
         {
@@ -348,9 +366,9 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
           "aria-label": prompt.questions.length === 1 ? active.header : void 0
         },
         operator && !inRound ? h("p", { className: "el-operator-status", role: "status" }, "Waiting for your answer") : null,
-        operator ? h(QuestionSubject, { question: active }) : h("div", { className: "el-choice-title" }, icon ? h(icon) : null, active.question),
+        operator ? h(QuestionSubject, { question: active }) : h("div", { className: "el-choice-title" }, icon ? h(icon) : null, shown(active.question)),
         h(AnswerChoices, {
-          question: active,
+          question: permission ? { ...active, options: active.options.map((option) => ({ ...option, description: option.description && shown(option.description), preview: option.preview && shown(option.preview) })) } : active,
           draft: activeDraft,
           disabled,
           lettered: Boolean(operator),
@@ -363,11 +381,11 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
         "details",
         null,
         h("summary", null, "Tool request"),
-        h("p", null, permission.cwd),
-        h("pre", null, permission.command ?? JSON.stringify(permission.toolCall, null, 2))
+        h("p", null, visibleText(permission.cwd)),
+        h("pre", null, visibleText(permission.command ?? JSON.stringify(permission.toolCall, null, 2)))
       ) : null,
-      !canAnswer ? h("p", { role: "status" }, permission ? "Waiting for the agent's owner to decide." : "Connect to Buzz to answer.") : null,
-      error ? h("p", { role: "alert" }, error) : null,
+      !canAnswer ? h("p", { role: "status" }, full ? "This request has too many changes to take an answer here. Reply in the thread instead." : permission ? "Waiting for the agent's owner to decide." : "Connect to Buzz to answer.") : null,
+      waiting ? h("p", { role: "status", "data-el-outgoing": waiting }, OUTGOING_TEXT[waiting]) : alert ? h("p", { role: "alert" }, alert) : null,
       h(
         "div",
         { className: "el-choice-actions" },

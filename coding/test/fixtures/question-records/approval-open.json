@@ -1,0 +1,156 @@
+{
+  "name": "approval-open",
+  "context": {
+    "recordId": "12345678-1234-4234-8234-123456789abc",
+    "channel": "example-channel",
+    "root": "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680",
+    "ownerPubkey": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+    "agentPubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+    "title": "Agent question"
+  },
+  "request": {
+    "kind": "approval",
+    "question": "May the agent run this command?",
+    "command": "printf \"ready\\n\"\n\techo \"x​y‮z\u0007 \"",
+    "cwd": "/srv/example",
+    "tool": "shell"
+  },
+  "saved": {
+    "creation": {
+      "id": "73683ac8a115f89926ad148e05dc0035f4869763209ec4387d8008910c4ee870",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "ae96a5606250f4142cb0013d136ccd02e9b673fc8e4e2dcd1c35f937ed6164a462c90556c11882148615a22a27f86cefff7965b6ddb64716745c1671f848c105",
+      "kind": 45010,
+      "created_at": 101,
+      "content": "{\"version\":1,\"kind\":\"question\",\"state\":\"open\",\"questions\":[{\"id\":\"permission\",\"header\":\"Permission\",\"question\":\"May the agent run this command?\\n\\nTool: shell\\nFolder: /srv/example\\nCommand:\\nprintf \\\"ready\\\\\\\\n\\\"\\n\\techo \\\"x\\\\u{200B}y\\\\u{202E}z\\\\u{0007}\\\\u{E000}\\\\u{2028}\\\"\",\"multiSelect\":false,\"allowOther\":false,\"options\":[{\"label\":\"Allow once\",\"description\":null,\"preview\":null},{\"label\":\"Deny\",\"description\":null,\"preview\":null}]}],\"permission\":{\"version\":1,\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"cwd\":\"/srv/example\",\"command\":\"printf \\\"ready\\\\\\\\n\\\"\\n\\techo \\\"x\\\\u{200B}y\\\\u{202E}z\\\\u{0007}\\\\u{E000}\\\\u{2028}\\\"\",\"toolCall\":{\"name\":\"shell\"}}}",
+      "tags": [
+        [
+          "ar",
+          "1"
+        ],
+        [
+          "d",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "h",
+          "example-channel"
+        ],
+        [
+          "type",
+          "buzz.agent_prompt"
+        ],
+        [
+          "title",
+          "Agent question"
+        ],
+        [
+          "op",
+          "create"
+        ],
+        [
+          "root",
+          "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+        ]
+      ]
+    },
+    "anchor": {
+      "id": "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "7c383230eaaa62e4170f5d3b195bcd22d490ee6f04bea4e3df230533990aadb25dc656041b1f19151bf1d0ff578df1ecd6a62a219a2aa8c652237892be63375e",
+      "kind": 9,
+      "created_at": 100,
+      "content": "Please answer the attached question.",
+      "tags": [
+        [
+          "h",
+          "example-channel"
+        ]
+      ]
+    }
+  },
+  "history": {
+    "head": {
+      "id": "73683ac8a115f89926ad148e05dc0035f4869763209ec4387d8008910c4ee870",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "ae96a5606250f4142cb0013d136ccd02e9b673fc8e4e2dcd1c35f937ed6164a462c90556c11882148615a22a27f86cefff7965b6ddb64716745c1671f848c105",
+      "kind": 45010,
+      "created_at": 101,
+      "content": "{\"version\":1,\"kind\":\"question\",\"state\":\"open\",\"questions\":[{\"id\":\"permission\",\"header\":\"Permission\",\"question\":\"May the agent run this command?\\n\\nTool: shell\\nFolder: /srv/example\\nCommand:\\nprintf \\\"ready\\\\\\\\n\\\"\\n\\techo \\\"x\\\\u{200B}y\\\\u{202E}z\\\\u{0007}\\\\u{E000}\\\\u{2028}\\\"\",\"multiSelect\":false,\"allowOther\":false,\"options\":[{\"label\":\"Allow once\",\"description\":null,\"preview\":null},{\"label\":\"Deny\",\"description\":null,\"preview\":null}]}],\"permission\":{\"version\":1,\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"cwd\":\"/srv/example\",\"command\":\"printf \\\"ready\\\\\\\\n\\\"\\n\\techo \\\"x\\\\u{200B}y\\\\u{202E}z\\\\u{0007}\\\\u{E000}\\\\u{2028}\\\"\",\"toolCall\":{\"name\":\"shell\"}}}",
+      "tags": [
+        [
+          "ar",
+          "1"
+        ],
+        [
+          "d",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "h",
+          "example-channel"
+        ],
+        [
+          "type",
+          "buzz.agent_prompt"
+        ],
+        [
+          "title",
+          "Agent question"
+        ],
+        [
+          "op",
+          "create"
+        ],
+        [
+          "root",
+          "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+        ]
+      ]
+    },
+    "revisions": [
+      {
+        "id": "73683ac8a115f89926ad148e05dc0035f4869763209ec4387d8008910c4ee870",
+        "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "sig": "ae96a5606250f4142cb0013d136ccd02e9b673fc8e4e2dcd1c35f937ed6164a462c90556c11882148615a22a27f86cefff7965b6ddb64716745c1671f848c105",
+        "kind": 45010,
+        "created_at": 101,
+        "content": "{\"version\":1,\"kind\":\"question\",\"state\":\"open\",\"questions\":[{\"id\":\"permission\",\"header\":\"Permission\",\"question\":\"May the agent run this command?\\n\\nTool: shell\\nFolder: /srv/example\\nCommand:\\nprintf \\\"ready\\\\\\\\n\\\"\\n\\techo \\\"x\\\\u{200B}y\\\\u{202E}z\\\\u{0007}\\\\u{E000}\\\\u{2028}\\\"\",\"multiSelect\":false,\"allowOther\":false,\"options\":[{\"label\":\"Allow once\",\"description\":null,\"preview\":null},{\"label\":\"Deny\",\"description\":null,\"preview\":null}]}],\"permission\":{\"version\":1,\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"cwd\":\"/srv/example\",\"command\":\"printf \\\"ready\\\\\\\\n\\\"\\n\\techo \\\"x\\\\u{200B}y\\\\u{202E}z\\\\u{0007}\\\\u{E000}\\\\u{2028}\\\"\",\"toolCall\":{\"name\":\"shell\"}}}",
+        "tags": [
+          [
+            "ar",
+            "1"
+          ],
+          [
+            "d",
+            "12345678-1234-4234-8234-123456789abc"
+          ],
+          [
+            "h",
+            "example-channel"
+          ],
+          [
+            "type",
+            "buzz.agent_prompt"
+          ],
+          [
+            "title",
+            "Agent question"
+          ],
+          [
+            "op",
+            "create"
+          ],
+          [
+            "root",
+            "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+          ]
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "state": "open",
+    "headId": "73683ac8a115f89926ad148e05dc0035f4869763209ec4387d8008910c4ee870"
+  }
+}

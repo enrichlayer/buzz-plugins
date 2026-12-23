@@ -1,0 +1,215 @@
+{
+  "name": "approval-typed",
+  "context": {
+    "recordId": "12345678-1234-4234-8234-123456789abc",
+    "channel": "example-channel",
+    "root": "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680",
+    "ownerPubkey": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+    "agentPubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+    "title": "Agent question"
+  },
+  "request": {
+    "kind": "approval",
+    "question": "May the agent run this command?",
+    "command": "printf \"ready\\n\"\n\techo \"x​y‮z\u0007 \"",
+    "cwd": "/srv/example",
+    "tool": "shell"
+  },
+  "ending": {
+    "state": "answered",
+    "answer": {
+      "permission": [
+        "Allow once"
+      ]
+    },
+    "source": "typed",
+    "typedReply": {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "pubkey": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f"
+    }
+  },
+  "saved": {
+    "creation": {
+      "id": "73683ac8a115f89926ad148e05dc0035f4869763209ec4387d8008910c4ee870",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "5c218048755db7d778b0eebc77316ebd87364da4921b23b81a0791bf7385e8a4893bcc87f3b211a69d609721e2543f1a049afcd78a0e709ba9c5f74862f80434",
+      "kind": 45010,
+      "created_at": 101,
+      "content": "{\"version\":1,\"kind\":\"question\",\"state\":\"open\",\"questions\":[{\"id\":\"permission\",\"header\":\"Permission\",\"question\":\"May the agent run this command?\\n\\nTool: shell\\nFolder: /srv/example\\nCommand:\\nprintf \\\"ready\\\\\\\\n\\\"\\n\\techo \\\"x\\\\u{200B}y\\\\u{202E}z\\\\u{0007}\\\\u{E000}\\\\u{2028}\\\"\",\"multiSelect\":false,\"allowOther\":false,\"options\":[{\"label\":\"Allow once\",\"description\":null,\"preview\":null},{\"label\":\"Deny\",\"description\":null,\"preview\":null}]}],\"permission\":{\"version\":1,\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"cwd\":\"/srv/example\",\"command\":\"printf \\\"ready\\\\\\\\n\\\"\\n\\techo \\\"x\\\\u{200B}y\\\\u{202E}z\\\\u{0007}\\\\u{E000}\\\\u{2028}\\\"\",\"toolCall\":{\"name\":\"shell\"}}}",
+      "tags": [
+        [
+          "ar",
+          "1"
+        ],
+        [
+          "d",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "h",
+          "example-channel"
+        ],
+        [
+          "type",
+          "buzz.agent_prompt"
+        ],
+        [
+          "title",
+          "Agent question"
+        ],
+        [
+          "op",
+          "create"
+        ],
+        [
+          "root",
+          "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+        ]
+      ]
+    },
+    "anchor": {
+      "id": "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "7c383230eaaa62e4170f5d3b195bcd22d490ee6f04bea4e3df230533990aadb25dc656041b1f19151bf1d0ff578df1ecd6a62a219a2aa8c652237892be63375e",
+      "kind": 9,
+      "created_at": 100,
+      "content": "Please answer the attached question.",
+      "tags": [
+        [
+          "h",
+          "example-channel"
+        ]
+      ]
+    }
+  },
+  "history": {
+    "head": {
+      "id": "0968c59d20912033584912998a29b9710853ee31dece64e718e156c31f946c9e",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "0d72d2d06cd9e79cc6f49bdcd7b251068c585e42e2adcc965ba0276840ec5a50801f180702685743fb7bc44c9ade44a9f8e3eb114af3ad4f454381afe3e8c9c2",
+      "kind": 45010,
+      "created_at": 102,
+      "content": "{\"version\":1,\"kind\":\"question\",\"state\":\"cancelled\",\"questions\":[{\"id\":\"permission\",\"header\":\"Permission\",\"question\":\"May the agent run this command?\\n\\nTool: shell\\nFolder: /srv/example\\nCommand:\\nprintf \\\"ready\\\\\\\\n\\\"\\n\\techo \\\"x\\\\u{200B}y\\\\u{202E}z\\\\u{0007}\\\\u{E000}\\\\u{2028}\\\"\",\"multiSelect\":false,\"allowOther\":false,\"options\":[{\"label\":\"Allow once\",\"description\":null,\"preview\":null},{\"label\":\"Deny\",\"description\":null,\"preview\":null}]}],\"permission\":{\"version\":1,\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"cwd\":\"/srv/example\",\"command\":\"printf \\\"ready\\\\\\\\n\\\"\\n\\techo \\\"x\\\\u{200B}y\\\\u{202E}z\\\\u{0007}\\\\u{E000}\\\\u{2028}\\\"\",\"toolCall\":{\"name\":\"shell\"}}}",
+      "tags": [
+        [
+          "ar",
+          "1"
+        ],
+        [
+          "d",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "h",
+          "example-channel"
+        ],
+        [
+          "type",
+          "buzz.agent_prompt"
+        ],
+        [
+          "title",
+          "Question closed: replied (Allow once by typing)"
+        ],
+        [
+          "op",
+          "update"
+        ],
+        [
+          "root",
+          "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+        ],
+        [
+          "prev",
+          "73683ac8a115f89926ad148e05dc0035f4869763209ec4387d8008910c4ee870"
+        ]
+      ]
+    },
+    "revisions": [
+      {
+        "id": "73683ac8a115f89926ad148e05dc0035f4869763209ec4387d8008910c4ee870",
+        "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "sig": "5c218048755db7d778b0eebc77316ebd87364da4921b23b81a0791bf7385e8a4893bcc87f3b211a69d609721e2543f1a049afcd78a0e709ba9c5f74862f80434",
+        "kind": 45010,
+        "created_at": 101,
+        "content": "{\"version\":1,\"kind\":\"question\",\"state\":\"open\",\"questions\":[{\"id\":\"permission\",\"header\":\"Permission\",\"question\":\"May the agent run this command?\\n\\nTool: shell\\nFolder: /srv/example\\nCommand:\\nprintf \\\"ready\\\\\\\\n\\\"\\n\\techo \\\"x\\\\u{200B}y\\\\u{202E}z\\\\u{0007}\\\\u{E000}\\\\u{2028}\\\"\",\"multiSelect\":false,\"allowOther\":false,\"options\":[{\"label\":\"Allow once\",\"description\":null,\"preview\":null},{\"label\":\"Deny\",\"description\":null,\"preview\":null}]}],\"permission\":{\"version\":1,\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"cwd\":\"/srv/example\",\"command\":\"printf \\\"ready\\\\\\\\n\\\"\\n\\techo \\\"x\\\\u{200B}y\\\\u{202E}z\\\\u{0007}\\\\u{E000}\\\\u{2028}\\\"\",\"toolCall\":{\"name\":\"shell\"}}}",
+        "tags": [
+          [
+            "ar",
+            "1"
+          ],
+          [
+            "d",
+            "12345678-1234-4234-8234-123456789abc"
+          ],
+          [
+            "h",
+            "example-channel"
+          ],
+          [
+            "type",
+            "buzz.agent_prompt"
+          ],
+          [
+            "title",
+            "Agent question"
+          ],
+          [
+            "op",
+            "create"
+          ],
+          [
+            "root",
+            "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+          ]
+        ]
+      },
+      {
+        "id": "0968c59d20912033584912998a29b9710853ee31dece64e718e156c31f946c9e",
+        "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "sig": "0d72d2d06cd9e79cc6f49bdcd7b251068c585e42e2adcc965ba0276840ec5a50801f180702685743fb7bc44c9ade44a9f8e3eb114af3ad4f454381afe3e8c9c2",
+        "kind": 45010,
+        "created_at": 102,
+        "content": "{\"version\":1,\"kind\":\"question\",\"state\":\"cancelled\",\"questions\":[{\"id\":\"permission\",\"header\":\"Permission\",\"question\":\"May the agent run this command?\\n\\nTool: shell\\nFolder: /srv/example\\nCommand:\\nprintf \\\"ready\\\\\\\\n\\\"\\n\\techo \\\"x\\\\u{200B}y\\\\u{202E}z\\\\u{0007}\\\\u{E000}\\\\u{2028}\\\"\",\"multiSelect\":false,\"allowOther\":false,\"options\":[{\"label\":\"Allow once\",\"description\":null,\"preview\":null},{\"label\":\"Deny\",\"description\":null,\"preview\":null}]}],\"permission\":{\"version\":1,\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"cwd\":\"/srv/example\",\"command\":\"printf \\\"ready\\\\\\\\n\\\"\\n\\techo \\\"x\\\\u{200B}y\\\\u{202E}z\\\\u{0007}\\\\u{E000}\\\\u{2028}\\\"\",\"toolCall\":{\"name\":\"shell\"}}}",
+        "tags": [
+          [
+            "ar",
+            "1"
+          ],
+          [
+            "d",
+            "12345678-1234-4234-8234-123456789abc"
+          ],
+          [
+            "h",
+            "example-channel"
+          ],
+          [
+            "type",
+            "buzz.agent_prompt"
+          ],
+          [
+            "title",
+            "Question closed: replied (Allow once by typing)"
+          ],
+          [
+            "op",
+            "update"
+          ],
+          [
+            "root",
+            "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+          ],
+          [
+            "prev",
+            "73683ac8a115f89926ad148e05dc0035f4869763209ec4387d8008910c4ee870"
+          ]
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "state": "cancelled",
+    "revisionId": "0968c59d20912033584912998a29b9710853ee31dece64e718e156c31f946c9e"
+  }
+}

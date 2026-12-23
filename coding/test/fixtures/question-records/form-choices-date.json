@@ -1,0 +1,274 @@
+{
+  "name": "form-choices-date",
+  "context": {
+    "recordId": "12345678-1234-4234-8234-123456789abc",
+    "channel": "example-channel",
+    "root": "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680",
+    "ownerPubkey": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+    "agentPubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+    "title": "Agent question"
+  },
+  "request": {
+    "kind": "form",
+    "message": "Choose the dates and formats.",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "title": "Format",
+          "oneOf": [
+            {
+              "const": "pdf",
+              "title": "Portable document",
+              "description": "One file"
+            },
+            {
+              "const": "text",
+              "title": "Plain text"
+            }
+          ]
+        },
+        "parts": {
+          "type": "array",
+          "title": "Parts",
+          "items": {
+            "anyOf": [
+              {
+                "const": "summary",
+                "title": "Summary"
+              },
+              {
+                "const": "charts",
+                "title": "Charts"
+              }
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 3,
+          "default": []
+        },
+        "day": {
+          "type": "string",
+          "title": "Day",
+          "format": "date"
+        },
+        "optional": {
+          "type": "string",
+          "title": "Optional note"
+        }
+      },
+      "required": [
+        "format",
+        "parts",
+        "day"
+      ]
+    }
+  },
+  "ending": {
+    "state": "answered",
+    "answer": {
+      "format": "pdf",
+      "parts": [
+        "summary",
+        "summary",
+        "charts"
+      ],
+      "day": "2026-12-23"
+    }
+  },
+  "saved": {
+    "creation": {
+      "id": "008782bf37bdfcc39f2222c98416aefa320b608b2dbd5403d420963787f324e5",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "11dce8b8ae04d3ca13d5c187100bc40e50527f669deba8e316019d44690fd83ffeedb1e9bd4d21807a944f3a3a8b160d10ff64c60e2c46171f7b3b7f4eb29688",
+      "kind": 45010,
+      "created_at": 101,
+      "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"open\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Choose the dates and formats.\",\"questions\":[{\"id\":\"format\",\"label\":\"Format\",\"required\":true,\"type\":\"choice\",\"multiple\":false,\"allowOther\":false,\"options\":[{\"value\":\"pdf\",\"label\":\"Portable document\",\"description\":\"One file\"},{\"value\":\"text\",\"label\":\"Plain text\"}]},{\"id\":\"parts\",\"label\":\"Parts\",\"required\":true,\"type\":\"choice\",\"multiple\":true,\"allowOther\":false,\"options\":[{\"value\":\"summary\",\"label\":\"Summary\"},{\"value\":\"charts\",\"label\":\"Charts\"}],\"minItems\":0,\"maxItems\":3,\"default\":[]},{\"id\":\"day\",\"label\":\"Day\",\"required\":true,\"type\":\"date\"},{\"id\":\"optional\",\"label\":\"Optional note\",\"required\":false,\"type\":\"text\"}]}",
+      "tags": [
+        [
+          "ar",
+          "1"
+        ],
+        [
+          "d",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "h",
+          "example-channel"
+        ],
+        [
+          "type",
+          "buzz.agent_prompt"
+        ],
+        [
+          "title",
+          "Agent question"
+        ],
+        [
+          "op",
+          "create"
+        ],
+        [
+          "root",
+          "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+        ]
+      ]
+    },
+    "anchor": {
+      "id": "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680",
+      "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+      "sig": "7c383230eaaa62e4170f5d3b195bcd22d490ee6f04bea4e3df230533990aadb25dc656041b1f19151bf1d0ff578df1ecd6a62a219a2aa8c652237892be63375e",
+      "kind": 9,
+      "created_at": 100,
+      "content": "Please answer the attached question.",
+      "tags": [
+        [
+          "h",
+          "example-channel"
+        ]
+      ]
+    }
+  },
+  "history": {
+    "head": {
+      "id": "20e20a9f1cc908479067e6a4f6e41f74be51c54097874f8feed191bdf0a7777c",
+      "pubkey": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+      "sig": "62f84c9f41cd1a64fbaedde7a56193b917e9267c5fd4b5a2eaaa3633f6726ff3242e80e4a6101285600a4fe095b100a00789c7194531240ae637090285ba049e",
+      "kind": 45010,
+      "created_at": 102,
+      "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"answered\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Choose the dates and formats.\",\"questions\":[{\"id\":\"format\",\"label\":\"Format\",\"required\":true,\"type\":\"choice\",\"multiple\":false,\"allowOther\":false,\"options\":[{\"value\":\"pdf\",\"label\":\"Portable document\",\"description\":\"One file\"},{\"value\":\"text\",\"label\":\"Plain text\"}]},{\"id\":\"parts\",\"label\":\"Parts\",\"required\":true,\"type\":\"choice\",\"multiple\":true,\"allowOther\":false,\"options\":[{\"value\":\"summary\",\"label\":\"Summary\"},{\"value\":\"charts\",\"label\":\"Charts\"}],\"minItems\":0,\"maxItems\":3,\"default\":[]},{\"id\":\"day\",\"label\":\"Day\",\"required\":true,\"type\":\"date\"},{\"id\":\"optional\",\"label\":\"Optional note\",\"required\":false,\"type\":\"text\"}],\"answeredBy\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"answer\":{\"format\":\"pdf\",\"parts\":[\"summary\",\"summary\",\"charts\"],\"day\":\"2026-12-23\"}}",
+      "tags": [
+        [
+          "ar",
+          "1"
+        ],
+        [
+          "d",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "h",
+          "example-channel"
+        ],
+        [
+          "type",
+          "buzz.agent_prompt"
+        ],
+        [
+          "title",
+          "Agent question"
+        ],
+        [
+          "op",
+          "update"
+        ],
+        [
+          "root",
+          "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+        ],
+        [
+          "prev",
+          "008782bf37bdfcc39f2222c98416aefa320b608b2dbd5403d420963787f324e5"
+        ]
+      ]
+    },
+    "revisions": [
+      {
+        "id": "008782bf37bdfcc39f2222c98416aefa320b608b2dbd5403d420963787f324e5",
+        "pubkey": "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+        "sig": "11dce8b8ae04d3ca13d5c187100bc40e50527f669deba8e316019d44690fd83ffeedb1e9bd4d21807a944f3a3a8b160d10ff64c60e2c46171f7b3b7f4eb29688",
+        "kind": 45010,
+        "created_at": 101,
+        "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"open\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Choose the dates and formats.\",\"questions\":[{\"id\":\"format\",\"label\":\"Format\",\"required\":true,\"type\":\"choice\",\"multiple\":false,\"allowOther\":false,\"options\":[{\"value\":\"pdf\",\"label\":\"Portable document\",\"description\":\"One file\"},{\"value\":\"text\",\"label\":\"Plain text\"}]},{\"id\":\"parts\",\"label\":\"Parts\",\"required\":true,\"type\":\"choice\",\"multiple\":true,\"allowOther\":false,\"options\":[{\"value\":\"summary\",\"label\":\"Summary\"},{\"value\":\"charts\",\"label\":\"Charts\"}],\"minItems\":0,\"maxItems\":3,\"default\":[]},{\"id\":\"day\",\"label\":\"Day\",\"required\":true,\"type\":\"date\"},{\"id\":\"optional\",\"label\":\"Optional note\",\"required\":false,\"type\":\"text\"}]}",
+        "tags": [
+          [
+            "ar",
+            "1"
+          ],
+          [
+            "d",
+            "12345678-1234-4234-8234-123456789abc"
+          ],
+          [
+            "h",
+            "example-channel"
+          ],
+          [
+            "type",
+            "buzz.agent_prompt"
+          ],
+          [
+            "title",
+            "Agent question"
+          ],
+          [
+            "op",
+            "create"
+          ],
+          [
+            "root",
+            "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+          ]
+        ]
+      },
+      {
+        "id": "20e20a9f1cc908479067e6a4f6e41f74be51c54097874f8feed191bdf0a7777c",
+        "pubkey": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        "sig": "62f84c9f41cd1a64fbaedde7a56193b917e9267c5fd4b5a2eaaa3633f6726ff3242e80e4a6101285600a4fe095b100a00789c7194531240ae637090285ba049e",
+        "kind": 45010,
+        "created_at": 102,
+        "content": "{\"version\":2,\"kind\":\"question\",\"state\":\"answered\",\"ownerPubkey\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"agentPubkey\":\"4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766\",\"message\":\"Choose the dates and formats.\",\"questions\":[{\"id\":\"format\",\"label\":\"Format\",\"required\":true,\"type\":\"choice\",\"multiple\":false,\"allowOther\":false,\"options\":[{\"value\":\"pdf\",\"label\":\"Portable document\",\"description\":\"One file\"},{\"value\":\"text\",\"label\":\"Plain text\"}]},{\"id\":\"parts\",\"label\":\"Parts\",\"required\":true,\"type\":\"choice\",\"multiple\":true,\"allowOther\":false,\"options\":[{\"value\":\"summary\",\"label\":\"Summary\"},{\"value\":\"charts\",\"label\":\"Charts\"}],\"minItems\":0,\"maxItems\":3,\"default\":[]},{\"id\":\"day\",\"label\":\"Day\",\"required\":true,\"type\":\"date\"},{\"id\":\"optional\",\"label\":\"Optional note\",\"required\":false,\"type\":\"text\"}],\"answeredBy\":\"1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f\",\"answer\":{\"format\":\"pdf\",\"parts\":[\"summary\",\"summary\",\"charts\"],\"day\":\"2026-12-23\"}}",
+        "tags": [
+          [
+            "ar",
+            "1"
+          ],
+          [
+            "d",
+            "12345678-1234-4234-8234-123456789abc"
+          ],
+          [
+            "h",
+            "example-channel"
+          ],
+          [
+            "type",
+            "buzz.agent_prompt"
+          ],
+          [
+            "title",
+            "Agent question"
+          ],
+          [
+            "op",
+            "update"
+          ],
+          [
+            "root",
+            "a5dbdaa03f772b6ea7a88543471d6288d13b4555eee864c76eb1b40693a32680"
+          ],
+          [
+            "prev",
+            "008782bf37bdfcc39f2222c98416aefa320b608b2dbd5403d420963787f324e5"
+          ]
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "state": "answered",
+    "revisionId": "20e20a9f1cc908479067e6a4f6e41f74be51c54097874f8feed191bdf0a7777c",
+    "source": "card",
+    "answer": {
+      "format": "pdf",
+      "parts": [
+        "summary",
+        "summary",
+        "charts"
+      ],
+      "day": "2026-12-23"
+    }
+  }
+}
