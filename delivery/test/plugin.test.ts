@@ -7,7 +7,7 @@ import type { Context } from "@buzz/author";
 import { JSDOM } from "jsdom";
 import plugin from "./plugin.ts";
 
-const { age, createSummaryStore, dayLabel, duration, issueAddress, pageAddress, readChanges, returnReason } = plugin;
+const { age, createSummaryStore, dayLabel, deployReport, duration, issueAddress, pageAddress, readChanges, returnReason } = plugin;
 
 type Registered = Readonly<{ id: string; title: string; primary?: boolean; route: { validate(params: unknown): boolean } }>;
 const host = (services: object): Context => services as Context;
@@ -106,4 +106,16 @@ test("a view and a change have addresses the page's own route accepts", () => {
   assert.match(pageAddress({ view: "queue" }), /^buzz:\/\/plugin\?id=enrichlayer\.delivery&page=main&/);
   assert.deepEqual([route(pageAddress({ view: "queue" })), route(pageAddress({ change: "kk ab" }))], [{ view: "queue" }, { change: "kk ab" }]);
   assert.equal(issueAddress("DEV-1"), "https://linear.app/verticalint/issue/DEV-1/");
+});
+
+test("a failed deploy leads with the parts that failed, and says how each release bundle went", () => {
+  const head = "changes since 5ec7a40d68ef: 511 path(s)\nworker qa-inbox-worker: deployed", bundles = "managed-cli-release-bundle darwin-arm64: published\nmanaged-cli-release-bundle linux-x64: failed (exit 1)";
+  const worker = (name: string) => `temporal-worker ${name}: failed (missing-credentials) missing VAULT_TOKEN`;
+  assert.deepEqual(deployReport([head, bundles, worker("a"), worker("b"), worker("c")].join("\n")), {
+    reason: "4 parts failed: release bundle linux-x64, a, b and 1 more",
+    bundles: "Release bundles: darwin-arm64 published, linux-x64 failed (exit 1)",
+  });
+  assert.deepEqual(deployReport(`${head}\n${worker("a")}`), { reason: worker("a"), bundles: null });
+  assert.equal(deployReport("the runner did not report within the claim lifetime").reason, "the runner did not report within the claim lifetime");
+  assert.equal(deployReport(`${head}\nmanaged-cli-release-bundle: not planned for this landing`).bundles, null);
 });

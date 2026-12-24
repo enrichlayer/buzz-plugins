@@ -39,7 +39,7 @@ function hostUi(ctx: Context): PluginUi | null {
 }
 
 export { createSummaryStore, readChanges } from "./client";
-export { age, dayLabel, duration, issueAddress, pageAddress, returnReason } from "./format";
+export { age, dayLabel, deployReport, duration, issueAddress, pageAddress, returnReason } from "./format";
 
 export function apply(ctx: Context) {
   announceVersion();

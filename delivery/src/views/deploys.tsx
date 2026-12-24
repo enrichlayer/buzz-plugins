@@ -1,6 +1,6 @@
 // Deploys of main, newest first, like GitHub's Actions runs.
 import type { ChangeRow, Deploy } from "../contract";
-import { DEPLOY_LABEL, duration } from "../format";
+import { DEPLOY_LABEL, deployReport, duration } from "../format";
 import { DEPLOY_GLYPH, type Go, type Runtime, type SummaryView } from "../parts";
 import { ROOT } from "../styles";
 import { createChangeLines } from "./commits";
@@ -45,10 +45,11 @@ export function createDeploysView(rt: Runtime): SummaryView {
   function Detail({ deploy }: { deploy: Deploy }) {
     const detail = deploy.detail?.trim(), failed = deploy.state === "failed";
     if (!detail) return failed ? <p className={`${ROOT}-subtle`}>No reason recorded</p> : null;
-    const first = detail.split("\n", 1)[0] ?? "";
+    const { reason, bundles } = deployReport(detail);
     return <>
-      {failed ? <p>{first}</p> : null}
-      {failed && first === detail ? null : <details><summary>{failed ? "Full detail" : "Detail"}</summary><pre className={`${ROOT}-detail`} tabIndex={0}>{detail}</pre></details>}
+      {failed ? <p>{reason}</p> : null}
+      {bundles ? <p className={`${ROOT}-subtle`}>{bundles}</p> : null}
+      {failed && reason === detail ? null : <details><summary>{failed ? "Full detail" : "Detail"}</summary><pre className={`${ROOT}-detail`} tabIndex={0}>{detail}</pre></details>}
     </>;
   }
   function DeployRow({ deploy, changes, now, go }: { deploy: Deploy; changes: Carried; now: number; go: Go }) {

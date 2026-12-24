@@ -221,6 +221,26 @@ function returnReason(reason) {
 		detail
 	};
 }
+/** The deploy runner writes one line per part: "worker qa-inbox-worker: deployed", "temporal-worker x: failed (why) more". */
+var PART = /^(?:worker |temporal-worker )?([^\s:]+(?: [^\s:]+)?): (\S.*)$/;
+var BUNDLE = "managed-cli-release-bundle ";
+/** What a deploy's text says: why it failed, in a line, and how each platform's release bundle went. */
+function deployReport(detail) {
+	const lines = detail.split("\n"), parts = lines.flatMap((line) => {
+		const [, name, result] = PART.exec(line) ?? [];
+		return name && result ? [{
+			name,
+			result,
+			line
+		}] : [];
+	});
+	const failed = parts.filter(({ result }) => /^failed\b/.test(result)), names = failed.map(({ name }) => name.replace(BUNDLE, "release bundle "));
+	const bundles = parts.filter(({ name }) => name.startsWith(BUNDLE)).map(({ name, result }) => `${name.slice(27)} ${result}`);
+	return {
+		reason: failed.length > 1 ? `${failed.length} parts failed: ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}` : failed[0]?.line ?? lines[0] ?? "",
+		bundles: bundles.length ? `Release bundles: ${bundles.join(", ")}` : null
+	};
+}
 /** An address on this page that opens it from anywhere in Buzz (`buzz://plugin`). */
 function pageAddress(route) {
 	const params = new URLSearchParams({
@@ -1196,8 +1216,8 @@ function createDeploysView(rt) {
 	function Detail({ deploy }) {
 		const detail = deploy.detail?.trim(), failed = deploy.state === "failed";
 		if (!detail) return failed ? /* @__PURE__ */ React.createElement("p", { className: `${ROOT}-subtle` }, "No reason recorded") : null;
-		const first = detail.split("\n", 1)[0] ?? "";
-		return /* @__PURE__ */ React.createElement(React.Fragment, null, failed ? /* @__PURE__ */ React.createElement("p", null, first) : null, failed && first === detail ? null : /* @__PURE__ */ React.createElement("details", null, /* @__PURE__ */ React.createElement("summary", null, failed ? "Full detail" : "Detail"), /* @__PURE__ */ React.createElement("pre", {
+		const { reason, bundles } = deployReport(detail);
+		return /* @__PURE__ */ React.createElement(React.Fragment, null, failed ? /* @__PURE__ */ React.createElement("p", null, reason) : null, bundles ? /* @__PURE__ */ React.createElement("p", { className: `${ROOT}-subtle` }, bundles) : null, failed && reason === detail ? null : /* @__PURE__ */ React.createElement("details", null, /* @__PURE__ */ React.createElement("summary", null, failed ? "Full detail" : "Detail"), /* @__PURE__ */ React.createElement("pre", {
 			className: `${ROOT}-detail`,
 			tabIndex: 0
 		}, detail)));
@@ -1750,4 +1770,4 @@ function apply(ctx) {
 		}
 	});
 }
-export { age, apply, createSummaryStore, dayLabel, duration, inject, issueAddress, pageAddress, readChanges, returnReason };
+export { age, apply, createSummaryStore, dayLabel, deployReport, duration, inject, issueAddress, pageAddress, readChanges, returnReason };

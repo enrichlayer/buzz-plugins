@@ -59,6 +59,20 @@ export function returnReason(reason: string): { summary: string; detail: string 
   return { summary: first.length > 90 ? `${first.slice(0, 89).trimEnd()}…` : first || "No reason recorded", detail };
 }
 
+/** The deploy runner writes one line per part: "worker qa-inbox-worker: deployed", "temporal-worker x: failed (why) more". */
+const PART = /^(?:worker |temporal-worker )?([^\s:]+(?: [^\s:]+)?): (\S.*)$/;
+const BUNDLE = "managed-cli-release-bundle ";
+/** What a deploy's text says: why it failed, in a line, and how each platform's release bundle went. */
+export function deployReport(detail: string): { reason: string; bundles: string | null } {
+  const lines = detail.split("\n"), parts = lines.flatMap((line) => { const [, name, result] = PART.exec(line) ?? []; return name && result ? [{ name, result, line }] : []; });
+  const failed = parts.filter(({ result }) => /^failed\b/.test(result)), names = failed.map(({ name }) => name.replace(BUNDLE, "release bundle "));
+  const bundles = parts.filter(({ name }) => name.startsWith(BUNDLE)).map(({ name, result }) => `${name.slice(BUNDLE.length)} ${result}`);
+  return {
+    reason: failed.length > 1 ? `${failed.length} parts failed: ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}` : failed[0]?.line ?? lines[0] ?? "",
+    bundles: bundles.length ? `Release bundles: ${bundles.join(", ")}` : null,
+  };
+}
+
 /** An address on this page that opens it from anywhere in Buzz (`buzz://plugin`). */
 export function pageAddress(route: Partial<Record<"view" | "change", string>>): string {
   const params = new URLSearchParams({ id: "enrichlayer.delivery", page: "main" });
