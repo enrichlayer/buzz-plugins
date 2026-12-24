@@ -3,10 +3,11 @@ const crm = "https://crm.verticalint.co";
 const intercom = "https://mcp.intercom.com";
 export function provider(name, env) {
   if (name === "intercom" && env.INTERCOM_CLIENT_ID) return {
-    issuer: intercom, client_id: env.INTERCOM_CLIENT_ID, scope: "mcp", headers: {},
+    authorize: intercom + "/authorize", token: intercom + "/token", client_id: env.INTERCOM_CLIENT_ID, scope: "mcp", headers: {},
   };
   if (name === "twenty" && env.TWENTY_CLIENT_ID && env.ACCESS_ID && env.ACCESS_SECRET) return {
-    issuer: crm + "/oauth", client_id: env.TWENTY_CLIENT_ID, scope: "api",
+    // The deployed Twenty version serves consent directly, without the /oauth/authorize redirect.
+    authorize: crm + "/authorize", token: crm + "/oauth/token", client_id: env.TWENTY_CLIENT_ID, scope: "api",
     headers: { "CF-Access-Client-Id": env.ACCESS_ID, "CF-Access-Client-Secret": env.ACCESS_SECRET },
   };
 }

@@ -9,7 +9,7 @@ const message = (body,status=400) => new Response(body,{status,headers});
 const json = (value,status=200) => Response.json(value,{status,headers});
 const callback = name => origin + "/callback/" + name;
 async function exchange(p, fields) {
-  const res = await fetch(p.issuer + "/token", {method:"POST",redirect:"error",headers:p.headers,
+  const res = await fetch(p.token, {method:"POST",redirect:"error",headers:p.headers,
     body:new URLSearchParams({client_id:p.client_id,...fields}),signal:AbortSignal.timeout(10000)});
   if (!res.ok) throw Error("Denied");
   const data = await res.json();
@@ -89,7 +89,7 @@ async function route(req,env) {
     const challenge = await (await call(state,{})).json();
     const query = new URLSearchParams({client_id:p.client_id,redirect_uri:callback(name),state,scope:p.scope,
       response_type:"code",code_challenge:challenge,code_challenge_method:"S256"});
-    return new Response(null,{status:302,headers:{...headers,Location:p.issuer+"/authorize?"+query,
+    return new Response(null,{status:302,headers:{...headers,Location:p.authorize+"?"+query,
       "Set-Cookie":cookie+"="+state+"; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=600"}});
   }
   if (req.method === "GET" && action === "callback") {

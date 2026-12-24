@@ -33,6 +33,8 @@ test("authorization, one-use pairing, viewer isolation, refresh, denial, and dis
   const location = new URL(response.headers.get("location"));
   const state = location.searchParams.get("state");
   assert.equal(location.origin,"https://crm.verticalint.co");
+  assert.equal(location.pathname,"/authorize");
+  assert.equal(new URL((await call("/start/intercom")).headers.get("location")).href.split("?")[0],"https://mcp.intercom.com/authorize");
   assert.equal(location.searchParams.get("code_challenge_method"),"S256");
   const cb = "/callback/twenty?state="+state+"&code=ok";
   assert.equal((await call(cb)).status,400);
