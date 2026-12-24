@@ -77,7 +77,7 @@ for (const [state, connection] of [
         state === "ready" ? /^Review not found or not accessible\.$/ : /^Open the review from its discussion thread\.$/],
       ["thread-review", { target: `enrichlayer.review:thread/${ROOT_ID}`, close: () => {} }, /Open the review from its discussion thread\./],
       ["provider-review", contractProps("enrichlayer.review:provider:" + LINK, linkMessage.id),
-        state === "ready" ? /^Back to threadRefreshOpen in GitLabReviews reads GitLab only in Buzz desktop\./ : /^Back to threadConnecting to Buzz…$/],
+        state === "ready" ? /^Back to threadOpen in GitLabReviews reads GitLab only in Buzz desktop\./ : /^Back to threadConnecting to Buzz…$/],
       // Without a channel there is no message to check the link in, and the panel says where to open it from.
       ["provider-review", { target: "enrichlayer.review:provider:" + LINK, close: () => {} },
         /^Back to conversationOpen this review from its conversation or discussion thread\.$/],

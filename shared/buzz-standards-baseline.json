@@ -715,7 +715,6 @@
         "#151715": 1,
         "#403629": 1,
         "#806744": 1,
-        "#d05a6e": 1,
         "#efc078": 1,
         "#f4a6b5": 1
       },
@@ -724,9 +723,9 @@
         "font-family: \"EL Buzz Retron\", Retron2000, ui-monospace, monospace": 1
       },
       "host-controls": {
-        "<button>": 56,
+        "<button>": 54,
         "<input>": 7,
-        "<select>": 7,
+        "<select>": 6,
         "<textarea>": 9
       },
       "scoped-styles": {
@@ -738,13 +737,13 @@
         "--accent-12": 1,
         "--accent-4": 1,
         "--accent-7": 1,
-        "--accent-9": 10,
+        "--accent-9": 9,
         "--accent-contrast": 7,
         "--accent-overlay": 2,
         "--amber-11": 1,
         "--amber-3": 1,
         "--amber-7": 1,
-        "--border": 29,
+        "--border": 25,
         "--buzz-message-width": 2,
         "--component-button-primary-bg": 3,
         "--component-button-primary-fg": 1,
@@ -757,16 +756,14 @@
         "--main": 3,
         "--main-hover": 2,
         "--neutral-1": 6,
-        "--neutral-11": 17,
-        "--neutral-12": 17,
-        "--neutral-2": 11,
-        "--neutral-3": 3,
+        "--neutral-11": 16,
+        "--neutral-12": 16,
+        "--neutral-2": 9,
+        "--neutral-3": 2,
         "--neutral-4": 3,
-        "--neutral-5": 2,
-        "--neutral-7": 2,
-        "--neutral-raised": 1,
-        "--red-11": 2,
-        "--red-9": 1
+        "--neutral-5": 1,
+        "--neutral-7": 1,
+        "--red-11": 2
       }
     },
     "standups": {

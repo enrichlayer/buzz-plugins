@@ -298,7 +298,7 @@ export function createReviewsPage(
       !channel && channelId && listReady ? h("div", null,
         h("p", { role: "status", className: "el-review-status" }, checked?.failed ? "Could not check access to the selected channel."
           : "Waiting for the selected channel to become available."),
-        checked && canResolve ? h("button", { type: "button", style: styles.button, onClick: () => setRefresh((value) => value + 1) }, "Retry channel lookup") : null)
+        checked && canResolve ? h("button", { "data-el-button": "outline", type: "button", style: styles.button, onClick: () => setRefresh((value) => value + 1) }, "Retry channel lookup") : null)
         : !channel ? h("p", { role: "status", className: "el-review-status" }, listReady ? "Join a channel to discover its reviews."
           : ["error", "unavailable"].includes(channels.status) ? "Review channels are unavailable." : "Loading channels…") : null,
       channel && result.status === "loading" ? h("p", { role: "status", className: "el-review-status" }, "Loading reviews…") : null,
@@ -307,13 +307,13 @@ export function createReviewsPage(
 
       result.status === "ready" && !result.reviews.length && !/^#?reviews$/i.test(channelName) && h("div", { className: "el-review-notice" },
         h("p", { role: "status" }, result.next || result.crowded ? "No matching reviews in the history loaded so far." : "No Buzz reviews in this channel."),
-        channels.channels.length > 1 && h("button", { type: "button", style: styles.button, onClick: () => channelSelect.current?.focus() }, "Choose another channel")),
+        channels.channels.length > 1 && h("button", { "data-el-button": "outline", type: "button", style: styles.button, onClick: () => channelSelect.current?.focus() }, "Choose another channel")),
       channel && /^#?reviews$/i.test(channelName) && h(ChannelLinks, { key: scope + channel, session, scope, channel, refresh }),
       result.reviews.length > 0 && h(ReviewQueue, { reviews: result.reviews, viewer: session.viewer,
         statusEvents, servicePubkeys: trust.servicePubkeys, openRoot }),
       result.crowded && h("p", { style: styles.meta }, "At least 500 reviews share a timestamp. Use the review event ID to open an omitted review."),
       result.moreError && h("p", { role: "alert" }, result.moreError),
-      result.next && h("button", { type: "button", style: styles.button, disabled: result.loadingOlder,
+      result.next && h("button", { "data-el-button": "outline", type: "button", style: styles.button, disabled: result.loadingOlder,
         onClick: () => setOlderRequest({ channel, refresh, cursor: result.next }) }, result.loadingOlder ? "Loading older reviews…" : "Load older reviews"),
     );
   }

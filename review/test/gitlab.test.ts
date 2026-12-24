@@ -201,7 +201,7 @@ type Opened = Readonly<Record<string, unknown>>;
 /** Applies the plugin to a fake Buzz with `hostValue` as ctx.host, then draws `pick`'s component with `props`. */
 async function draw(hostValue: object, pick: (r: Readonly<{ panels: Registered[]; previews: Registered[]; pages: Registered[]; accessories: Registered[] }>) => Registered,
   props: Readonly<Record<string, unknown>>, setup: (storage: Storage) => void = () => {}, events: readonly FakeEvent[] = [MESSAGE],
-  ui?: Readonly<Record<string, unknown>>) {
+  ui?: Readonly<Record<string, unknown>>, controls?: Readonly<Record<string, unknown>>) {
   const dom = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: RELAY + "/" });
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(globalThis, "localStorage", { value: dom.window.localStorage, configurable: true, writable: true });
@@ -216,6 +216,7 @@ async function draw(hostValue: object, pick: (r: Readonly<{ panels: Registered[]
     react: React,
     host: hostValue,
     relay: { subscribe: () => () => {}, snapshot: () => connection },
+    ...(controls ? { reflect: { get: (name: string) => name === "ui" ? controls : undefined } } : {}),
     pages: { register: (page: Registered) => registered.pages.push(page) },
     panels: { register: (panel: Registered) => registered.panels.push(panel), requestOpen: (target: Opened) => { opened.push(target); return true; } },
     navigation: { open: async (target: Opened) => { opened.push(target); return { status: "opened" }; } },
@@ -225,7 +226,7 @@ async function draw(hostValue: object, pick: (r: Readonly<{ panels: Registered[]
   await act(() => root.render(React.createElement(pick(registered).component, { session, ...props })));
   for (let i = 0; i < 8; i++) await act(() => new Promise(resolve => setTimeout(resolve, 5)));
   return { dom, root, opened, text: () => document.body.textContent ?? "",
-    buttons: () => [...document.querySelectorAll("button")].map(b => b.textContent ?? ""),
+    buttons: () => [...document.querySelectorAll("button")].map(b => b.textContent || b.getAttribute("aria-label") || ""),
     async close() { await act(() => root.unmount()); dom.window.close(); } };
 }
 const opener = { canOpen: () => true, open: () => true };
@@ -295,12 +296,12 @@ test("the panel shows a GitLab merge request read through the GitLab CLI, read-o
   assert.equal(document.querySelector("h1 b"), null);
   assert.equal(document.querySelector("script"), null);
   assert.match(view.text(), /<script>alert\(1\)<\/script>/);
-  assert.match(view.text(), /Read-only on GitLab as @reviewer, read through the GitLab CLI on this computer/);
+  assert.match(view.text(), /Read-only on GitLab as @reviewerRead through the GitLab CLI on this computer/);
   assert.ok(!view.buttons().some(b => /Comment on|Resolve on|Reopen on|Reply on/.test(b)));
   assert.equal(fake.requests.length, 0);
   await view.close();
   const token = await draw(fakeHost({ glab: "signed-out" }).value, panel, panelProps, saveToken);
-  assert.match(token.text(), /read with your GitLab token/);
+  assert.match(token.text(), /Read with your GitLab token/);
   await token.close();
 });
 
@@ -599,6 +600,143 @@ test("a reopened review stays readable when GitLab cannot be reached, and says s
   for (let i = 0; i < 8; i++) await act(() => new Promise(resolve => setTimeout(resolve, 5)));
   assert.match(view.text(), /Parse <b>dates<\/b> safely/);
   assert.match(view.text(), /Could not reach GitLab\. Check your connection, then refresh\. Showing what was loaded before\./);
+  await view.close();
+});
+
+/** The panel's file rows, and the one that is chosen. */
+const fileRows = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Changed files"] [role="option"]')];
+const chosenFile = () => present(fileRows().find(row => row.getAttribute("aria-selected") === "true")).title;
+const press = (key: string) => act(() => { present(document.activeElement).dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+
+test("the changed files are a list with line counts, one tab stop and arrow keys, and no native select", async () => {
+  const view = await draw(fakeHost().value, panel, panelProps);
+  assert.equal(document.querySelector(".el-provider select"), null);
+  const rows = fileRows();
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].getAttribute("aria-label"), "src/dates.ts, 2 lines added, 1 line removed");
+  assert.match(present(rows[0].textContent), /^dates\.tssrc\+2−1$/);
+  assert.deepEqual(rows.map(row => row.tabIndex), [0, -1, -1]);
+  rows[0].focus();
+  await press("ArrowDown");
+  assert.equal(document.activeElement, rows[1]);
+  assert.deepEqual(fileRows().map(row => row.tabIndex), [-1, 0, -1]);
+  // Moving looks; Enter chooses, and focus stays in the list.
+  assert.equal(chosenFile(), "src/dates.ts");
+  await press("Enter");
+  assert.equal(chosenFile(), rows[1].title);
+  assert.equal(document.activeElement, rows[1]);
+  await press("End");
+  await press(" ");
+  assert.equal(chosenFile(), rows[2].title);
+  await press("Home");
+  assert.equal(document.activeElement, rows[0]);
+  await view.close();
+});
+
+test("the bar over the diff steps through the files and stops at each end", async () => {
+  const view = await draw(fakeHost().value, panel, panelProps);
+  const button = (name: string) => present(document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`));
+  assert.ok(button("Previous file").disabled);
+  await act(() => button("Next file").click());
+  assert.equal(chosenFile(), fileRows()[1].title);
+  await act(() => button("Next file").click());
+  assert.ok(button("Next file").disabled);
+  await act(() => button("Previous file").click());
+  assert.equal(chosenFile(), fileRows()[1].title);
+  await view.close();
+});
+
+/** A host whose GitLab answers with these changed files. */
+function filesHost(change: (files: Record<string, unknown>[]) => unknown[]) {
+  const answers = Object.fromEntries(Object.entries(fixture.answers).map(([path, answer]) => [path, /\/diffs\?/.test(path) ? change(answer as Record<string, unknown>[]) : answer]));
+  return fakeHost({ glab: "missing", request: async (input) => {
+    const path = input.url.replace("https://gitlab.com/api/v4/", "");
+    return path in answers ? { status: 200, body: JSON.stringify(answers[path]) } : { status: 404, body: "{}" };
+  } }).value;
+}
+const named = (file: Record<string, unknown>, path: string) => ({ ...file, new_path: path, old_path: path });
+
+test("Next file passes a path Git lists twice, and focus moves on when the button used turns off", async () => {
+  const view = await draw(filesHost(([file]) => ["a.ts", "link", "link", "z.ts"].map(path => named(file, path))), panel, panelProps, saveToken);
+  const button = (name: string) => present(document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`));
+  assert.equal(fileRows().length, 4);
+  await act(() => button("Next file").click());
+  assert.equal(document.querySelector(".el-provider-file-bar .el-file-name")?.getAttribute("title"), "link");
+  button("Next file").focus();
+  await act(() => button("Next file").click());
+  assert.equal(chosenFile(), "z.ts");
+  assert.ok(button("Next file").disabled);
+  assert.equal(document.activeElement, button("Previous file"));
+  await view.close();
+});
+
+test("a review whose files did not come back says that its diff is incomplete", async () => {
+  const view = await draw(filesHost(() => []), panel, panelProps, saveToken);
+  assert.equal(fileRows().length, 0);
+  assert.match([...document.querySelectorAll('[role="alert"]')].map(e => e.textContent).join(), /Some changes have no complete text diff/);
+  await view.close();
+});
+
+test("Enter in the filter takes the first match, but not on its Clear button or while composing", async () => {
+  // Buzz's SearchField draws its own Clear button inside the field.
+  const SearchField = ({ value, onValueChange, label }: Readonly<{ value: string; onValueChange(value: string): void; label: string }>) => React.createElement("div", null,
+    React.createElement("input", { "aria-label": label, value, onChange: (e: { target: { value: string } }) => onValueChange(e.target.value) }),
+    React.createElement("button", { type: "button", "aria-label": "Clear " + label, onClick: () => onValueChange("") }));
+  const view = await draw(filesHost(([file]) => "abcdefghi".split("").map(name => named(file, name + ".ts"))), panel, panelProps, saveToken, [MESSAGE], undefined, { SearchField });
+  const input = present(document.querySelector<HTMLInputElement>('input[aria-label="Filter changed files"]'));
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(input, "c.t");
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  assert.deepEqual(fileRows().map(row => row.title), ["c.ts"]);
+  const shownFile = () => document.querySelector(".el-provider-file-bar .el-file-name")?.getAttribute("title");
+  present(document.querySelector<HTMLElement>('button[aria-label="Clear Filter changed files"]')).focus();
+  await press("Enter");
+  assert.equal(shownFile(), "a.ts");
+  input.focus();
+  await act(() => { input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true })); });
+  await act(() => { input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true })); });
+  assert.equal(shownFile(), "a.ts");
+  await press("Enter");
+  assert.equal(shownFile(), "c.ts");
+  await view.close();
+});
+
+test("a background check that does not reach GitLab keeps the review; one that is refused removes it", async (t) => {
+  let answer: "ok" | "offline" | "refused" = "ok";
+  const fake = fakeHost({ glab: "missing", request: async (input) => {
+    if (answer === "offline") throw new Error("connection refused");
+    if (answer === "refused") return { status: 401, body: "{}" };
+    const path = input.url.replace("https://gitlab.com/api/v4/", "");
+    return path in fixture.answers ? { status: 200, body: JSON.stringify(fixture.answers[path]) } : { status: 404, body: "{}" };
+  } });
+  let check = () => {};
+  const every = globalThis.setInterval;
+  t.after(() => { globalThis.setInterval = every; });
+  globalThis.setInterval = ((run: () => void, ms: number) => { if (ms === 180000) { check = run; return 0; } return every(run, ms); }) as typeof setInterval;
+  const view = await draw(fake.value, panel, panelProps, saveToken);
+  const settle = async () => { for (let i = 0; i < 8; i++) await act(() => new Promise(resolve => setTimeout(resolve, 5))); };
+  // jsdom calls every page hidden; the check runs only in a visible one.
+  Object.defineProperty(document, "hidden", { value: false });
+  answer = "offline";
+  check(); await settle();
+  assert.equal(fileRows().length, 3);
+  assert.match(view.text(), /Showing what was loaded before\./);
+  answer = "ok";
+  check(); await settle();
+  assert.equal(fileRows().length, 3);
+  assert.doesNotMatch(view.text(), /Showing what was loaded before/);
+  // The same when it was Refresh that did not reach GitLab.
+  answer = "offline";
+  await act(() => present(document.querySelector<HTMLElement>('button[aria-label="Refresh"]')).click()); await settle();
+  assert.match(view.text(), /Showing what was loaded before\./);
+  answer = "ok";
+  check(); await settle();
+  assert.doesNotMatch(view.text(), /Showing what was loaded before/);
+  answer = "refused";
+  check(); await settle();
+  assert.equal(fileRows().length, 0);
+  assert.match(view.text(), /Access or connection changed\. Refresh this review\./);
   await view.close();
 });
 

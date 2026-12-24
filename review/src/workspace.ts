@@ -5,6 +5,7 @@ import { newestBundleVerdicts, parseBundle, type BundleVerdict } from "./bundles
 import type { DecisionViews } from "./decisions";
 import { computeDiffIdentity, parseDiff, searchDiff, sha256 } from "./diff";
 import type { DiffView, LineDrafts, Verification } from "./diff-view";
+import type { FileViews } from "./file-list";
 import {
   type ScopedReviewFilter, readConfirmedReviews, readFeedMemberHistory, readReviewById, resolveReviewThread, reviewUpdateFilters,
   verifyReviewConversation,
@@ -77,7 +78,7 @@ type DiffState = Readonly<{
 
 export function createWorkspace(
   rt: ReviewRuntime,
-  { Discussion, FileDiff, FilePicker }: DiffView,
+  { Discussion, FileDiff, FilePicker }: DiffView & Pick<FileViews, "FilePicker">,
   { Decision, ReviewRequest, BundleDecision, ChangeStatusPanel, DevelopmentKeysNotice }: DecisionViews,
 ) {
   const { ctx, React, h, useVisualReviewDocument, VisualReviewTab, decisionIcon, pageSection } = rt;
@@ -238,7 +239,7 @@ export function createWorkspace(
     const [searchQuery, setSearchQuery] = useState("");
     const [searchIndex, setSearchIndex] = useState(0);
     const [viewedDigest, setViewedDigest] = useState("");
-    const [viewed, setViewed] = useState(new Set());
+    const [viewed, setViewed] = useState<ReadonlySet<string>>(new Set());
     const viewedScope = `${scope ?? session.scope ?? session.viewer}:${model?.repoAddress ?? ""}:${root.id}:${model?.commit ?? ""}`;
     useEffect(() => {
       let live = true;
@@ -445,7 +446,7 @@ export function createWorkspace(
         null,
         h("div", { className: "el-review-reading-tools" },
           h("div", { style: styles.row },
-            h(FilePicker, { files: diff.files, value: filePath, onChange: (path) => {
+            h(FilePicker, { files: diff.files, value: filePath, viewed, onChange: (path) => {
               if (path !== filePath) setSearchQuery("");
               setFilePath(path);
             } }),

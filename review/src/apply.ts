@@ -7,6 +7,7 @@ import { REVIEW_PANEL_ROUTE } from "./constants";
 import { createConversationViews, messageFeedback } from "./conversation";
 import { createDecisionViews } from "./decisions";
 import { createDiffView } from "./diff-view";
+import { createFileViews } from "./file-list";
 import { reviewRoute } from "./discovery";
 import { createGitLabConnection, isConnectRoute } from "./gitlab-connection";
 import { conversation, panels } from "./host";
@@ -28,7 +29,7 @@ export function apply(ctx: Context) {
   announceVersion(); // first, so EL Hub sees this version even if activation fails later
   const rt = createReviewRuntime(ctx);
   const { h } = rt;
-  const diffView = createDiffView(rt);
+  const diffView = { ...createDiffView(rt), ...createFileViews(rt) };
   const decisions = createDecisionViews(rt);
   const relayHooks = createRelayHooks(rt);
   const gitlabViews = createGitLabConnection(rt);

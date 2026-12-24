@@ -1,5 +1,5 @@
-// The diff and its discussions: a file's rows with their line comments, the comment form, a discussion and the
-// changed-file picker, for a review's workspace and for a provider's review.
+// The diff and its discussions: a file's rows with their line comments, the comment form and a discussion, for a
+// review's workspace and for a provider's review.
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import { splitDiffRows } from "./diff";
 import { canResolveThread, reviewEventInput, sameAnchor } from "./model";
@@ -34,8 +34,9 @@ const providerSide = (side: DiffSide): side is Extract<DiffSide, { model: Provid
 export type LineDrafts = Map<string, { draft: string; prefix: string }>;
 
 export function createDiffView(rt: ReviewRuntime) {
-  const { React, h, useQueuedAction, plus, decisionIcon } = rt;
-  const { useRef, useState } = React;
+  const { React, h, useQueuedAction, plus } = rt;
+  const { Select } = rt.controls;
+  const { useState } = React;
 
   type CommentFormProps = Readonly<{
     drafts?: LineDrafts | undefined;
@@ -71,23 +72,23 @@ export function createDiffView(rt: ReviewRuntime) {
     return h(
       "form",
       { onSubmit: submit, style: { display: visible ? "grid" : "none", gap: "0.5rem", margin: "0.5rem 0" } },
-      (finding || fixHead) && h("select", { "aria-label": "Feedback type", value: prefix, style: styles.input, onChange: (e: ChangeEvent<HTMLSelectElement>) => setPrefix(e.target.value) },
-        h("option", { value: "" }, "Discussion"),
-        finding && h("option", { value: "[Blocking] " }, "Blocking finding"),
-        finding && h("option", { value: "[Advisory] " }, "Advisory finding"),
-        fixHead && h("option", { value: "Fixed in " + fixHead + "\n" }, "Submit fix at " + fixHead.slice(0, 12) + " for verification")),
+      (finding || fixHead) && h(Select, { label: "Feedback type", variant: "compact", value: prefix, onValueChange: setPrefix, options: [
+        { value: "", label: "Discussion" },
+        ...(finding ? [{ value: "[Blocking] ", label: "Blocking finding" }, { value: "[Advisory] ", label: "Advisory finding" }] : []),
+        ...(fixHead ? [{ value: "Fixed in " + fixHead + "\n", label: "Submit fix at " + fixHead.slice(0, 12) + " for verification" }] : []),
+      ] }),
       h("label", { className: "el-review-field" }, label, h("textarea", {
         rows: 3, maxLength: 60_000, value: draft, disabled: busy,
         "aria-label": label, placeholder: label,
         onInput: (event: ChangeEvent<HTMLTextAreaElement>) => setDraft(event.target.value),
-        className: "el-review-comment-input", style: { ...styles.input, resize: "vertical" },
+        className: "el-review-control el-review-comment-input",
       })),
       error ? h("p", { role: "alert" }, error) : null,
       h(
         "div",
         { style: styles.row },
-        h("button", { type: "submit", disabled: busy || !draft.trim(), className: "el-review-primary", "data-el-button": "primary", style: styles.button }, busy ? "Sending…" : destination ? "Post to " + destination : "Comment"),
-        h("button", { type: "button", disabled: busy, onClick: onCancel, className: "el-review-quiet", "data-el-button": "link", style: styles.button }, "Cancel"),
+        h(rt.ReviewButton, { type: "submit", size: "sm", variant: "prominent", disabled: busy || !draft.trim() }, busy ? "Sending…" : destination ? "Post to " + destination : "Comment"),
+        h(rt.ReviewButton, { size: "sm", variant: "ghost", disabled: busy, onClick: onCancel }, "Cancel"),
       ),
     );
   }
@@ -166,7 +167,7 @@ export function createDiffView(rt: ReviewRuntime) {
       split
         ? h(
             "div",
-            { style: { display: "grid", gridTemplateColumns: gutter + " minmax(0,1fr) " + gutter + " minmax(0,1fr)", gap: 0, overflowX: "auto" } },
+            { style: { display: "grid", gridTemplateColumns: gutter + " minmax(0,1fr) " + gutter + " minmax(0,1fr)", gap: 0 } },
             h("span", { className: "el-review-gutter" }, oldButton, h("span", { className: "el-review-number" }, left?.oldLine ?? "")),
             h("code", { style: styles.code, "data-change": left?.type }, highlightMatch(left?.text ?? "", highlighted && query)),
             h("span", { className: "el-review-gutter" }, newButton, h("span", { className: "el-review-number" }, right?.newLine ?? "")),
@@ -174,7 +175,7 @@ export function createDiffView(rt: ReviewRuntime) {
           )
         : h(
             "div",
-            { style: { display: "grid", gridTemplateColumns: file.oldPath === null || file.newPath === null ? gutter + " minmax(0,1fr)" : gutter + " " + gutter + " minmax(0,1fr)", gap: 0, overflowX: "auto" } },
+            { style: { display: "grid", gridTemplateColumns: file.oldPath === null || file.newPath === null ? gutter + " minmax(0,1fr)" : gutter + " " + gutter + " minmax(0,1fr)", gap: 0 } },
             file.oldPath !== null && h("span", { className: "el-review-gutter" }, oldButton, h("span", { className: "el-review-number" }, left?.oldLine ?? right?.oldLine ?? "")),
             file.newPath !== null && h("span", { className: "el-review-gutter" }, newButton, h("span", { className: "el-review-number" }, right?.newLine ?? left?.newLine ?? "")),
             h("code", { style: styles.code, "data-change": (right ?? left)?.type }, highlightMatch((right ?? left)?.text ?? "", highlighted && query)),
@@ -205,32 +206,18 @@ export function createDiffView(rt: ReviewRuntime) {
       const { left, right } = source[index];
       if (left?.type === "hunk") {
         rows.push(h("pre", { key: `h-${index}`, "data-review-search-active": highlightSourceIndex === index ? "true" : undefined,
-          style: { ...styles.meta, whiteSpace: "pre-wrap", margin: 0, padding: "8px 12px", background: "var(--neutral-3)", fontSize: "11px" } }, highlightMatch(left.text, highlightSourceIndex === index && query)));
+          className: "el-file-hunk" }, highlightMatch(left.text, highlightSourceIndex === index && query)));
         continue;
       }
       rows.push(h(DiffRow, { drafts, key: index, gutter, left, right, file, ...side, split: sideBySide, query, highlighted: highlightSourceIndex === index }));
     }
-    return h("section", { "aria-label": `Diff for ${file.path}`, className: /\.(mdx?|rst|txt|adoc)$/i.test(file.path) ? "el-prose-diff" : undefined, style: { marginTop: "12px", border: "1px solid var(--border)", borderRadius: "0", overflow: "hidden" } },
+    return h("section", { "aria-label": `Diff for ${file.path}`, className: "el-file-diff" + (/\.(mdx?|rst|txt|adoc)$/i.test(file.path) ? " el-prose-diff" : "") },
       oneSide && h("div", { style: styles.row }, h("strong", null, oneSide),
         split && h("button", { type: "button", "data-el-button": "outline", "aria-pressed": expandEmptySide,
           onClick: () => setExpandEmptySide(!expandEmptySide) }, expandEmptySide ? "Show changed side only" : "Show both sides")),
       sideBySide && h("div", { className: "el-review-sides" }, h("span", null, "Base"), h("span", null, "Head")),
       rows);
   }
-
-  function FilePicker({ files, value, onChange }: { files: readonly DiffFile[]; value: string; onChange(path: string): void }) {
-    const [filter, setFilter] = useState("");
-    const ref = useRef<HTMLDetailsElement>(null);
-    // Closes the open picker and returns focus to its summary (the picker is mounted while its controls are used).
-    const close = () => { const picker = ref.current; if (picker) { picker.open = false; picker.querySelector("summary")?.focus(); } };
-    return h("details", { className:"el-file-picker", ref, onToggle: e => { if (e.currentTarget.open) e.currentTarget.querySelector("input")?.focus(); }, onKeyDown: e => { if(e.key === "Escape") { close(); } } },
-      h("summary", { "aria-label":"Changed file" }, decisionIcon("M4 2h5l3 3v9H4zM9 2v4h3"), h("span", { title: value }, value), decisionIcon("M4 6l4 4 4-4")),
-      h("div", { className:"el-file-menu" },
-        h("input", { type:"search", "aria-label":"Filter changed files", placeholder:"Find a file…", value:filter, onChange:(e: ChangeEvent<HTMLInputElement>)=>setFilter(e.target.value), style:styles.input }),
-        h("div", { className:"el-file-options", role:"group", "aria-label":"Changed files" },
-          files.filter(f=>f.path.toLowerCase().includes(filter.toLowerCase())).map(f=>h("button", { key:f.path, type:"button", "aria-pressed":f.path===value, onClick:()=>{onChange(f.path);close();} },f.path)),
-          !files.some(f=>f.path.toLowerCase().includes(filter.toLowerCase())) ? h("p", {role:"status"},"No matching files.") : null)));
-  }
-  return { CommentForm, Discussion, FileDiff, FilePicker };
+  return { CommentForm, Discussion, FileDiff };
 }
 export type DiffView = ReturnType<typeof createDiffView>;

@@ -6,6 +6,7 @@ import type { PluginButtonProps } from "./standard/host";
 import { fieldOf } from "./standard/json";
 import { errorText } from "./standard/errors";
 import { createGitLabAccess } from "./gitlab-access";
+import { createHostControls } from "./host-controls";
 import { BUZZ_COMPONENT_CSS, PAGE_RULES_CSS, REVIEW_CSS, styles } from "./styles";
 import type { ReviewThread } from "./types";
 import * as VisualReview from "./visual-review";
@@ -27,6 +28,8 @@ export function createReviewRuntime(ctx: Context) {
   const ReviewButton: ComponentType<PluginButtonProps> = typeof nativeButton === "function"
     ? nativeButton as ComponentType<PluginButtonProps>
     : ({ variant, size, loading, ...props }) => h("button", { type: "button", className: "el-review-action", "data-tone": variant, "aria-busy": loading, ...props });
+
+  const controls = createHostControls(ctx);
 
   // One stylesheet for every surface, in the document while any of them is mounted (Buzz's component styles in it
   // reach beyond the plugin's own markup, so it is not left behind once the last surface closes).
@@ -86,7 +89,7 @@ export function createReviewRuntime(ctx: Context) {
   const WorkspaceRefresh = React.createContext<number | null>(null);
 
   return {
-    ctx, React, h, ReviewButton, LoadingRegion, useReviewStyles, useConnection, useQueuedAction, useVisualReviewDocument, VisualReviewTab, plus, decisionIcon,
+    ctx, React, h, controls, ReviewButton, LoadingRegion, useReviewStyles, useConnection, useQueuedAction, useVisualReviewDocument, VisualReviewTab, plus, decisionIcon,
     pageSection, WorkspaceRefresh, gitlab,
   };
 }

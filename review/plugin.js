@@ -3682,30 +3682,62 @@ html:not([data-message-density="compact"]) .el-review-thread-activity[data-el-ow
   box-sizing:border-box; padding:var(--space-4, 1rem); height:100%; overflow:auto;
 }
 .el-provider-bar a { color:var(--text-link, #0f0f0f); margin-inline-start:auto; }
+.el-provider-top { column-gap:var(--space-1, .25rem); margin-inline-start:calc(-1 * var(--space-4, 1rem)); }
+.el-provider-top a { display:inline-flex; align-items:center; gap:var(--space-1, .25rem); min-height:2rem; }
 .el-provider-content { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-3, .75rem); margin-top:var(--space-4, 1rem); }
 .el-provider *, .el-provider *::before, .el-provider *::after { box-sizing:border-box; }
 .el-provider .el-review-prose { white-space:pre-wrap; max-width:72ch; }
 .el-provider header, .el-provider-files { display:grid; gap:var(--space-1, .25rem); }
 .el-provider header h1 {
-  margin:0; font-size:var(--text-heading, 1.5rem); font-weight:500; line-height:var(--text-heading--line-height, 1.1);
+  margin:0; font-size:var(--text-label, 1rem); font-weight:500; line-height:var(--text-label--line-height, 1.375);
 }
 .el-provider summary { cursor:pointer; padding-block:var(--space-2, .5rem); }
 .el-provider summary:hover { background:var(--affordance-subtle-hover, #f1f1f2); }
-.el-provider-discussions { border-block:1px solid var(--border-standard, #e8e8e8); }
-.el-provider-thread { padding-inline-start:var(--space-3, .75rem); }
-.el-provider-excerpt { display:block; padding-inline-start:var(--space-4, 1rem); }
-.el-provider-files select {
-  width:100%; min-width:0; padding:var(--space-2, .5rem); color:inherit; font:inherit;
-  background:var(--surface-inset, #f5f5f6); border:1px solid var(--border-standard, #e8e8e8);
-  border-radius:var(--radius-icon-button, 1.125rem);
-}
-.el-provider [aria-label^="Diff for "] { border-radius:var(--radius-icon-button, 1.125rem) !important; margin-top:0 !important; }
+.el-provider-discussions { padding-block:var(--space-2, .5rem); border-block:1px solid var(--border-standard, #e8e8e8); }
+.el-provider-excerpt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.el-provider-files-title, .el-provider-file-bar { display:flex; align-items:center; gap:var(--space-2, .5rem); }
+.el-provider-files-title h2 { flex:1; margin:0; font-size:inherit; line-height:inherit; font-weight:500; }
+.el-provider-files { gap:var(--space-2, .5rem); }
+.el-provider-files > p { margin:0; }
+.el-provider-notes { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-3, .75rem); padding-block:var(--space-2, .5rem); justify-items:start; }
+.el-provider-notes > * { width:100%; }
+.el-provider-notes p { margin:0; }
+.el-provider-handoff { display:grid; gap:var(--space-2, .5rem); }
+.el-provider-ref { display:flex; align-items:center; gap:var(--space-2, .5rem); color:var(--text-subtle, #525252); font-size:var(--text-caption, .75rem); }
+.el-provider-author { font-weight:500; }
+.el-provider-thread { display:grid; min-width:0; text-align:start; font-weight:400; }
+.el-provider-file { border:1px solid var(--border-standard, #e8e8e8); border-radius:var(--radius-control, 1.25rem); overflow:clip; }
+.el-provider-file-bar { position:sticky; top:calc(-1 * var(--space-4, 1rem)); z-index:2; padding:var(--space-2, .5rem) var(--space-3, .75rem); background:var(--surface-inset, #f5f5f6); border-bottom:1px solid var(--border-standard, #e8e8e8); }
+.el-provider-steps { display:flex; flex:none; }
+.el-provider-empty { margin:0; padding:var(--space-4, 1rem) var(--space-3, .75rem); }
+.el-provider-file .el-file-diff { margin:0; border:0; border-radius:0; }
+/* A review's changed files (file-list.ts). Unscoped: a popover draws them outside the review. */
+.el-file-list { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-2, .5rem); min-width:0; color:var(--text-standard, #0f0f0f); font-size:var(--text-body-sm, .875rem); line-height:var(--text-body-sm--line-height, 1.42857); }
+.el-file-rows { position:relative; display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-half, .125rem); max-height:min(20rem, 40dvh); padding:var(--space-half, .125rem); overflow:auto; }
+.el-file-row { display:flex; align-items:center; gap:var(--space-2, .5rem); min-width:0; min-height:2.75rem; padding:var(--space-1, .25rem) var(--space-3, .75rem); border-radius:var(--radius-row, .75rem); cursor:pointer; }
+.el-file-row:hover { background:var(--affordance-subtle-hover, #f1f1f2); }
+.el-file-row[aria-selected=true] { background:var(--affordance-selected, #e8e8e8); }
+.el-file-row:focus-visible { outline:2px solid var(--border-focus, #0f0f0f); outline-offset:-2px; }
+.el-file-name { flex:1; display:grid; min-width:0; }
+.el-file-name > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.el-file-folder, .el-file-counts, .el-file-none { color:var(--text-subtle, #525252); font-size:var(--text-caption, .75rem); line-height:var(--text-caption--line-height, 1.3333); }
+.el-file-counts { flex:none; display:inline-flex; gap:var(--space-1, .25rem); font-variant-numeric:tabular-nums; }
+.el-file-counts [data-added] { color:var(--text-success, #1a6b3c); }
+.el-file-counts [data-removed] { color:var(--text-danger, #a9252c); }
+.el-file-viewed { flex:none; display:inline-flex; color:var(--text-subtle, #525252); }
+.el-file-none { margin:0; padding:var(--space-2, .5rem) var(--space-3, .75rem); }
+.el-file-diff { margin-top:var(--space-3, .75rem); border:1px solid var(--border-standard, #e8e8e8); border-radius:var(--radius-control, 1.25rem); overflow:hidden; }
+.el-file-hunk { margin:0; padding:var(--space-2, .5rem) var(--space-3, .75rem); white-space:pre-wrap; overflow-wrap:anywhere; color:var(--text-subtle, #525252); background:var(--surface-inset, #f5f5f6); font-size:var(--text-caption, .75rem); }
+.el-review-badge { flex:none; padding:0 var(--space-2, .5rem); border-radius:var(--radius-pill, 9999px); background:var(--surface-inset, #f5f5f6); font-size:var(--text-caption, .75rem); }
+.el-review-control { box-sizing:border-box; width:100%; min-width:0; min-height:2rem; padding:var(--space-1, .25rem) var(--space-3, .75rem); font:inherit; color:var(--text-standard, #0f0f0f); background:var(--surface-inset, #f5f5f6); border:1px solid var(--border-standard, #e8e8e8); border-radius:var(--radius-control, 1.25rem); }
+textarea.el-review-control { resize:vertical; }
+.el-review-control:focus-visible { outline:2px solid var(--border-focus, #0f0f0f); outline-offset:1px; }
 
 [data-el-review] { font-size:.8125rem; line-height:1.5; color:var(--neutral-12); }
 [data-el-review] * { box-sizing:border-box; }
 [data-el-review] button, [data-el-review] input, [data-el-review] select, [data-el-review] textarea { font-family:inherit; font-size:.8125rem; line-height:1.4; }
 [data-el-review] button { transition:background 120ms ease-out, border-color 120ms ease-out; }
-[data-el-review] button:hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--neutral-7) !important; }
+[data-el-review] button:is([data-el-button],[class^="el-"]):not(.el-review-action):hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--neutral-7) !important; }
 [data-el-review] :is(button,input,select,textarea,summary):focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
 [data-el-review] button:disabled { opacity:.5; cursor:not-allowed !important; }
 [data-el-review] input::placeholder, [data-el-review] textarea::placeholder { color:var(--neutral-11); opacity:1; }
@@ -3730,12 +3762,14 @@ html:not([data-message-density="compact"]) .el-review-thread-activity[data-el-ow
 .el-review-workspace .el-review-request form { margin-block:8px; }
 .el-review-workspace summary { cursor:pointer; }
 .el-review-workspace summary:hover { color:var(--text-standard); }
-.el-review-workspace button:not(.el-review-line-action,.el-file-options button), .el-review-thread-link { display:inline-flex; align-items:center; justify-content:center; gap:6px; }
+.el-review-workspace button:not(.el-review-line-action), .el-review-thread-link { display:inline-flex; align-items:center; justify-content:center; gap:6px; }
 .el-review-workspace button svg, .el-review-thread-link svg { flex:none; }
-.el-review-workspace button:active:not(:disabled), .el-review-thread-link:active { background:var(--affordance-subtle-pressed) !important; }
+.el-review-workspace button:is([data-el-button],[class^="el-"]):not(.el-review-action):active:not(:disabled), .el-review-thread-link:active { background:var(--affordance-subtle-pressed) !important; }
 .el-review-thread-link:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
-:root:root:root:root .el-review-workspace :is(.el-file-picker summary,input[type=search]) { border-radius:var(--radius-icon-button,1.125rem) !important; }
-:root:root:root:root .el-review-workspace [aria-label^="Diff for "] { border-radius:var(--radius-icon-button,1.125rem) !important; }
+/* The shared component styles this plugin still embeds square every control; a review's own look like Buzz's. */
+:root:root:root:root :is(.el-review-workspace,.el-provider [data-el-review]) button:not(.el-review-line-action,.el-review-list-item,[data-segments] button) { border-radius:var(--radius-capsule,2.125rem) !important; }
+:root:root:root:root :is(.el-review-workspace,.el-provider [data-el-review]) :is(.el-file-picker summary,input,textarea,select,.el-review-summary) { border-radius:var(--radius-control,1.25rem) !important; }
+:root:root:root:root .el-review-workspace[data-el-review] :is(.el-file-menu,.el-review-notice) { border-radius:var(--radius-container,1.25rem) !important; }
 @media (hover:hover) { .el-review-workspace .el-review-line:has([data-change=new],[data-change=old]) .el-review-line-action { opacity:.65; } }
 [data-el-review] .el-review-line:hover { background:var(--neutral-3); }
 [data-el-review] [data-review-search-active=true] { outline:2px solid var(--border-focus); outline-offset:-2px; background:var(--accent-overlay); }
@@ -3777,11 +3811,11 @@ html:not([data-message-density="compact"]) .el-review-thread-activity[data-el-ow
 [data-el-review] .el-review-line-action { width:24px; height:24px; padding:4px; border:0; border-radius:4px; color:var(--accent-11); background:transparent; opacity:0; cursor:pointer; }
 [data-el-review] .el-review-line:hover .el-review-line-action, [data-el-review] .el-review-line:focus-within .el-review-line-action { opacity:1; }
 [data-el-review] .el-review-line-action:focus-visible { opacity:1; }
-[data-el-review] .el-review-gutter { position:relative; display:flex; align-items:center; justify-content:flex-end; background:var(--neutral-2); border-right:1px solid var(--border); }
+[data-el-review] .el-review-gutter { position:relative; display:flex; align-items:flex-start; justify-content:flex-end; background:var(--surface-inset,#f5f5f6); border-right:1px solid var(--border-standard,#e8e8e8); }
 [data-el-review] .el-review-gutter .el-review-line-action { position:absolute; left:0; top:0; width:20px; padding:3px; }
-[data-el-review] .el-review-number { white-space:nowrap; overflow-wrap:normal; font-variant-numeric:tabular-nums; text-align:right; padding-right:6px; color:var(--neutral-11); font-size:11px; line-height:24px; user-select:none; }
-[data-el-review] [data-change=new] { background:color-mix(in srgb,var(--accent-9) 12%,transparent); }
-[data-el-review] [data-change=old] { background:color-mix(in srgb,var(--red-9,#d05a6e) 12%,transparent); }
+[data-el-review] .el-review-number { white-space:nowrap; overflow-wrap:normal; font-variant-numeric:tabular-nums; text-align:right; padding-right:6px; color:var(--text-subtle,#525252); font-size:11px; line-height:24px; user-select:none; }
+[data-el-review] [data-change=new] { background:color-mix(in srgb,var(--text-success,#1a6b3c) 12%,transparent); }
+[data-el-review] [data-change=old] { background:color-mix(in srgb,var(--text-danger,#a9252c) 12%,transparent); }
 [data-el-review] [role=alert] { color:var(--red-11,#f4a6b5); margin:8px 0; }
 [data-el-review] .el-queue-tools { display:flex; flex-wrap:wrap; gap:0 18px; margin-block:10px; }
 [data-el-review] .el-queue-tools > details[open] { flex-basis:100%; }
@@ -3808,14 +3842,10 @@ html:not([data-message-density="compact"]) .el-review-thread-activity[data-el-ow
 [data-el-review] .el-request { background:var(--neutral-2) !important; color:var(--amber-11,#efc078) !important; border-color:var(--amber-7,#806744) !important; }
 [data-el-review] .el-request:hover:not(:disabled) { background:var(--amber-3,#403629) !important; }
 [data-el-review] .el-file-picker { position:relative; min-width:160px; max-width:100%; }
-[data-el-review] .el-file-picker summary { list-style:none; cursor:pointer; min-height:36px; padding:5px 10px; display:flex; align-items:center; gap:8px; border:1px solid var(--border); border-radius:0; background:var(--neutral-2); font-size:.8125rem; }
+[data-el-review] .el-file-picker summary { list-style:none; cursor:pointer; min-height:36px; padding:5px 10px; display:flex; align-items:center; gap:8px; border:1px solid var(--border-standard,#e8e8e8); border-radius:var(--radius-control,1.25rem); background:var(--surface-inset,#f5f5f6); font-size:.8125rem; }
 [data-el-review] .el-file-picker summary::-webkit-details-marker { display:none; }
 [data-el-review] .el-file-picker summary span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-[data-el-review] .el-file-menu { position:absolute; top:calc(100% + 6px); left:0; z-index:10; width:max(100%,280px); max-width:min(420px,calc(100vw - 64px)); padding:8px; border:1px solid var(--border); border-radius:0; background:var(--neutral-raised); }
-[data-el-review] .el-file-menu input { width:100%; margin-bottom:6px; }
-[data-el-review] .el-file-options { max-height:240px; overflow:auto; }
-[data-el-review] .el-file-options button { display:block; width:100%; border:0; background:transparent; color:var(--neutral-12); border-radius:4px; padding:8px; text-align:left; overflow-wrap:anywhere; }
-[data-el-review] .el-file-options button[aria-pressed=true] { background:var(--neutral-5); }
+[data-el-review] .el-file-menu { position:absolute; top:calc(100% + 6px); left:0; z-index:10; width:max(100%,280px); max-width:min(420px,calc(100vw - 64px)); padding:8px; border:1px solid var(--border-standard,#e8e8e8); border-radius:var(--radius-container,.75rem); background:var(--surface-popover,#fff); }
 [data-el-review] h1 { font-size:1.5rem !important; line-height:1.3; font-weight:600; letter-spacing:-.02em; overflow-wrap:anywhere; }
 [data-el-review] .el-review-back { display:inline-flex; align-items:center; justify-self:start; gap:8px; min-height:36px; padding:4px 6px; margin-left:-6px; border:0; background:transparent; color:var(--neutral-11); font:inherit; font-weight:500; cursor:pointer; }
 [data-el-review] .el-review-back:hover { color:var(--neutral-12); }
@@ -3834,8 +3864,6 @@ html:not([data-message-density="compact"]) .el-review-thread-activity[data-el-ow
 [data-el-review] .el-review-open-form { align-items:end; }
 [data-el-review] .el-review-open-form .el-review-field { flex:1 1 20rem; }
 [data-el-review] .el-review-status { margin:16px 0; padding:16px; border:1px solid var(--border); max-width:68ch; }
-[data-el-review] .el-file-options { scrollbar-color:var(--neutral-7) transparent; }
-[data-el-review] .el-file-options button { min-height:36px; }
 [data-el-review] .el-file-picker[open] > summary > svg:last-child { transform:rotate(180deg); }
 @media (hover:none) { [data-el-review] .el-review-line-action { opacity:1; } }
 @media (max-width:640px) { [data-el-review] .el-review-toolbar input { flex-basis:100% !important; } }
@@ -3902,10 +3930,10 @@ var styles = {
 		fontFamily: "var(--font-mono, monospace)",
 		fontSize: "12px",
 		lineHeight: "24px",
-		whiteSpace: "pre",
-		overflowWrap: "normal",
-		padding: "0 8px",
-		overflowX: "auto"
+		whiteSpace: "pre-wrap",
+		overflowWrap: "anywhere",
+		minWidth: 0,
+		padding: "0 8px"
 	}
 };
 var PAGE_RULES_CSS = `
@@ -5737,8 +5765,9 @@ function createDecisionViews(rt) {
 /** Whether the diff is a provider's (its model names the provider). */
 var providerSide = (side) => Boolean(side.model.provider);
 function createDiffView(rt) {
-	const { React, h, useQueuedAction, plus, decisionIcon } = rt;
-	const { useRef, useState } = React;
+	const { React, h, useQueuedAction, plus } = rt;
+	const { Select } = rt.controls;
+	const { useState } = React;
 	function CommentForm({ drafts, destination, finding, fixHead, label, visible, onCancel, onSend }) {
 		const [draft, setDraft] = useState(() => drafts?.get(label)?.draft ?? "");
 		const [prefix, setPrefix] = useState(() => drafts?.get(label)?.prefix ?? "");
@@ -5774,12 +5803,29 @@ function createDiffView(rt) {
 				gap: "0.5rem",
 				margin: "0.5rem 0"
 			}
-		}, (finding || fixHead) && h("select", {
-			"aria-label": "Feedback type",
+		}, (finding || fixHead) && h(Select, {
+			label: "Feedback type",
+			variant: "compact",
 			value: prefix,
-			style: styles.input,
-			onChange: (e) => setPrefix(e.target.value)
-		}, h("option", { value: "" }, "Discussion"), finding && h("option", { value: "[Blocking] " }, "Blocking finding"), finding && h("option", { value: "[Advisory] " }, "Advisory finding"), fixHead && h("option", { value: "Fixed in " + fixHead + "\n" }, "Submit fix at " + fixHead.slice(0, 12) + " for verification")), h("label", { className: "el-review-field" }, label, h("textarea", {
+			onValueChange: setPrefix,
+			options: [
+				{
+					value: "",
+					label: "Discussion"
+				},
+				...finding ? [{
+					value: "[Blocking] ",
+					label: "Blocking finding"
+				}, {
+					value: "[Advisory] ",
+					label: "Advisory finding"
+				}] : [],
+				...fixHead ? [{
+					value: "Fixed in " + fixHead + "\n",
+					label: "Submit fix at " + fixHead.slice(0, 12) + " for verification"
+				}] : []
+			]
+		}), h("label", { className: "el-review-field" }, label, h("textarea", {
 			rows: 3,
 			maxLength: 6e4,
 			value: draft,
@@ -5787,24 +5833,17 @@ function createDiffView(rt) {
 			"aria-label": label,
 			placeholder: label,
 			onInput: (event) => setDraft(event.target.value),
-			className: "el-review-comment-input",
-			style: {
-				...styles.input,
-				resize: "vertical"
-			}
-		})), error ? h("p", { role: "alert" }, error) : null, h("div", { style: styles.row }, h("button", {
+			className: "el-review-control el-review-comment-input"
+		})), error ? h("p", { role: "alert" }, error) : null, h("div", { style: styles.row }, h(rt.ReviewButton, {
 			type: "submit",
-			disabled: busy || !draft.trim(),
-			className: "el-review-primary",
-			"data-el-button": "primary",
-			style: styles.button
-		}, busy ? "Sending…" : destination ? "Post to " + destination : "Comment"), h("button", {
-			type: "button",
+			size: "sm",
+			variant: "prominent",
+			disabled: busy || !draft.trim()
+		}, busy ? "Sending…" : destination ? "Post to " + destination : "Comment"), h(rt.ReviewButton, {
+			size: "sm",
+			variant: "ghost",
 			disabled: busy,
-			onClick: onCancel,
-			className: "el-review-quiet",
-			"data-el-button": "link",
-			style: styles.button
+			onClick: onCancel
 		}, "Cancel")));
 	}
 	function Discussion({ thread, model, publish }) {
@@ -5898,8 +5937,7 @@ function createDiffView(rt) {
 		}, split ? h("div", { style: {
 			display: "grid",
 			gridTemplateColumns: gutter + " minmax(0,1fr) " + gutter + " minmax(0,1fr)",
-			gap: 0,
-			overflowX: "auto"
+			gap: 0
 		} }, h("span", { className: "el-review-gutter" }, oldButton, h("span", { className: "el-review-number" }, left?.oldLine ?? "")), h("code", {
 			style: styles.code,
 			"data-change": left?.type
@@ -5909,8 +5947,7 @@ function createDiffView(rt) {
 		}, highlightMatch(right?.text ?? "", highlighted && query))) : h("div", { style: {
 			display: "grid",
 			gridTemplateColumns: file.oldPath === null || file.newPath === null ? gutter + " minmax(0,1fr)" : gutter + " " + gutter + " minmax(0,1fr)",
-			gap: 0,
-			overflowX: "auto"
+			gap: 0
 		} }, file.oldPath !== null && h("span", { className: "el-review-gutter" }, oldButton, h("span", { className: "el-review-number" }, left?.oldLine ?? right?.oldLine ?? "")), file.newPath !== null && h("span", { className: "el-review-gutter" }, newButton, h("span", { className: "el-review-number" }, right?.newLine ?? left?.newLine ?? "")), h("code", {
 			style: styles.code,
 			"data-change": (right ?? left)?.type
@@ -5954,14 +5991,7 @@ function createDiffView(rt) {
 				rows.push(h("pre", {
 					key: `h-${index}`,
 					"data-review-search-active": highlightSourceIndex === index ? "true" : void 0,
-					style: {
-						...styles.meta,
-						whiteSpace: "pre-wrap",
-						margin: 0,
-						padding: "8px 12px",
-						background: "var(--neutral-3)",
-						fontSize: "11px"
-					}
+					className: "el-file-hunk"
 				}, highlightMatch(left.text, highlightSourceIndex === index && query)));
 				continue;
 			}
@@ -5980,13 +6010,7 @@ function createDiffView(rt) {
 		}
 		return h("section", {
 			"aria-label": `Diff for ${file.path}`,
-			className: /\.(mdx?|rst|txt|adoc)$/i.test(file.path) ? "el-prose-diff" : void 0,
-			style: {
-				marginTop: "12px",
-				border: "1px solid var(--border)",
-				borderRadius: "0",
-				overflow: "hidden"
-			}
+			className: "el-file-diff" + (/\.(mdx?|rst|txt|adoc)$/i.test(file.path) ? " el-prose-diff" : "")
 		}, oneSide && h("div", { style: styles.row }, h("strong", null, oneSide), split && h("button", {
 			type: "button",
 			"data-el-button": "outline",
@@ -5994,11 +6018,171 @@ function createDiffView(rt) {
 			onClick: () => setExpandEmptySide(!expandEmptySide)
 		}, expandEmptySide ? "Show changed side only" : "Show both sides")), sideBySide && h("div", { className: "el-review-sides" }, h("span", null, "Base"), h("span", null, "Head")), rows);
 	}
-	function FilePicker({ files, value, onChange }) {
+	return {
+		CommentForm,
+		Discussion,
+		FileDiff
+	};
+}
+// src/file-list.ts
+/** Lists longer than this get a filter; shorter ones are read at a glance. */
+var FILTER_FROM = 9;
+/** A file's added and removed lines. A diff's rows never change once read, so each is counted once. */
+var counted = /* @__PURE__ */ new WeakMap();
+function lineCounts(file) {
+	const known = counted.get(file);
+	if (known) return known;
+	let added = 0, removed = 0;
+	for (const row of file.rows ?? []) if (row.type === "new") added++;
+	else if (row.type === "old") removed++;
+	const counts = {
+		added,
+		removed
+	};
+	counted.set(file, counts);
+	return counts;
+}
+/** A path as its file name and the folder it is in. */
+function splitPath(path) {
+	const cut = path.lastIndexOf("/") + 1;
+	return {
+		name: path.slice(cut),
+		folder: path.slice(0, Math.max(0, cut - 1))
+	};
+}
+/** What happened to the file, where it is more than an edit. */
+function fileChange(file) {
+	if (file.oldPath === null) return "New";
+	if (file.newPath === null) return "Deleted";
+	return file.oldPath && file.newPath && file.oldPath !== file.newPath ? "Renamed" : "";
+}
+var lines = (count) => count + (count === 1 ? " line" : " lines");
+/** The row's name for a screen reader: what the row shows, in words. */
+function rowName(file, changed, viewed) {
+	const { added, removed } = lineCounts(file);
+	return [
+		file.path,
+		fileChange(file),
+		file.partial ? "no complete text diff" : lines(added) + " added, " + lines(removed) + " removed",
+		changed && "changed since your saved progress",
+		viewed && "viewed"
+	].filter(Boolean).join(", ");
+}
+function createFileViews(rt) {
+	const { React, h, decisionIcon } = rt;
+	const { Badge, Popover, SearchField } = rt.controls;
+	const { useEffect, useRef, useState } = React;
+	/** Added and removed lines, or that the provider sent no complete text for them. Words for a screen reader are the caller's. */
+	function LineCounts({ file }) {
+		const { added, removed } = lineCounts(file);
+		return h("span", {
+			className: "el-file-counts",
+			"aria-hidden": true
+		}, file.partial ? "No text diff" : [h("span", {
+			key: "added",
+			"data-added": ""
+		}, "+" + added), h("span", {
+			key: "removed",
+			"data-removed": ""
+		}, "−" + removed)]);
+	}
+	function FileList({ files, value, onChoose, changed, viewed, menu = false }) {
 		const [filter, setFilter] = useState("");
-		const ref = useRef(null);
+		const [active, setActive] = useState(value);
+		useEffect(() => setActive(value), [value]);
+		const root = useRef(null);
+		const wanted = filter.trim().toLowerCase();
+		const shown = files.filter((f) => f.path.toLowerCase().includes(wanted));
+		const stop = shown.some((f) => f.path === active) ? active : shown.some((f) => f.path === value) ? value : shown[0]?.path;
+		const options = () => [...root.current?.querySelectorAll("[role=\"option\"]") ?? []];
+		useEffect(() => {
+			const list = root.current?.querySelector("[role=\"listbox\"]");
+			const row = options().find((o) => o.getAttribute("aria-selected") === "true");
+			if (menu) (row ?? options()[0])?.focus();
+			else if (list && row && (row.offsetTop < list.scrollTop || row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)) list.scrollTop = row.offsetTop;
+		}, [value]);
+		function onKeyDown(event) {
+			if (event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+			const rows = options();
+			const at = rows.findIndex((row) => row === event.target);
+			if (at < 0) {
+				if (event.key === "ArrowDown" && rows.length) {
+					event.preventDefault();
+					rows[0].focus();
+				} else if (event.key === "Enter" && wanted && shown[0] && event.target.tagName === "INPUT") {
+					event.preventDefault();
+					onChoose(shown[0].path);
+				}
+				return;
+			}
+			const to = event.key === "ArrowDown" ? Math.min(at + 1, rows.length - 1) : event.key === "ArrowUp" ? Math.max(at - 1, 0) : event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : -1;
+			if (to >= 0) {
+				event.preventDefault();
+				rows[to].focus();
+			} else if (event.key === "Enter" || event.key === " ") {
+				event.preventDefault();
+				onChoose(shown[at].path);
+			}
+		}
+		return h("div", {
+			ref: root,
+			className: "el-file-list",
+			onKeyDown
+		}, (menu || files.length >= FILTER_FROM) && h(SearchField, {
+			value: filter,
+			onValueChange: setFilter,
+			label: "Filter changed files",
+			placeholder: "Find a file…",
+			variant: "compact"
+		}), shown.length ? h("div", {
+			role: "listbox",
+			"aria-label": "Changed files",
+			className: "el-file-rows"
+		}, shown.map((file, i) => {
+			const { name, folder } = splitPath(file.path);
+			const isChanged = changed?.has(file.path) ?? false, isViewed = viewed?.has(file.path) ?? false;
+			const state = fileChange(file);
+			return h("div", {
+				key: shown[i - 1]?.path === file.path ? file.path + " " + i : file.path,
+				role: "option",
+				className: "el-file-row",
+				"aria-selected": file.path === value,
+				"aria-label": rowName(file, isChanged, isViewed),
+				title: file.path,
+				tabIndex: file.path === stop ? 0 : -1,
+				onFocus: () => setActive(file.path),
+				onClick: () => onChoose(file.path)
+			}, h("span", { className: "el-file-name" }, h("span", null, name), (state || folder) && h("span", { className: "el-file-folder" }, [state, folder].filter(Boolean).join(" · "))), isChanged && h(Badge, null, "Changed"), isViewed && h("span", { className: "el-file-viewed" }, decisionIcon("M2 8l4 4 8-8")), h(LineCounts, { file }));
+		})) : h("p", {
+			role: "status",
+			className: "el-file-none"
+		}, "No matching files."));
+	}
+	/** The list behind a button naming the open file, for a toolbar. Choosing a file closes it and returns focus to the button. */
+	function FilePicker({ files, value, onChange, viewed }) {
+		const [open, setOpen] = useState(false);
+		const fallback = useRef(null);
+		const { name } = splitPath(value);
+		const list = (choose) => h(FileList, {
+			files,
+			value,
+			viewed,
+			menu: true,
+			onChoose: choose
+		});
+		if (Popover) return h(Popover, {
+			label: name,
+			"aria-label": "Changed file: " + value,
+			icon: decisionIcon("M4 6l4 4 4-4"),
+			size: "wide",
+			open,
+			onOpenChange: setOpen
+		}, list((path) => {
+			onChange(path);
+			setOpen(false);
+		}));
 		const close = () => {
-			const picker = ref.current;
+			const picker = fallback.current;
 			if (picker) {
 				picker.open = false;
 				picker.querySelector("summary")?.focus();
@@ -6006,39 +6190,20 @@ function createDiffView(rt) {
 		};
 		return h("details", {
 			className: "el-file-picker",
-			ref,
-			onToggle: (e) => {
-				if (e.currentTarget.open) e.currentTarget.querySelector("input")?.focus();
-			},
+			ref: fallback,
+			onToggle: (e) => setOpen(e.currentTarget.open),
 			onKeyDown: (e) => {
 				if (e.key === "Escape") close();
 			}
-		}, h("summary", { "aria-label": "Changed file" }, decisionIcon("M4 2h5l3 3v9H4zM9 2v4h3"), h("span", { title: value }, value), decisionIcon("M4 6l4 4 4-4")), h("div", { className: "el-file-menu" }, h("input", {
-			type: "search",
-			"aria-label": "Filter changed files",
-			placeholder: "Find a file…",
-			value: filter,
-			onChange: (e) => setFilter(e.target.value),
-			style: styles.input
-		}), h("div", {
-			className: "el-file-options",
-			role: "group",
-			"aria-label": "Changed files"
-		}, files.filter((f) => f.path.toLowerCase().includes(filter.toLowerCase())).map((f) => h("button", {
-			key: f.path,
-			type: "button",
-			"aria-pressed": f.path === value,
-			onClick: () => {
-				onChange(f.path);
-				close();
-			}
-		}, f.path)), !files.some((f) => f.path.toLowerCase().includes(filter.toLowerCase())) ? h("p", { role: "status" }, "No matching files.") : null)));
+		}, h("summary", { "aria-label": "Changed file: " + value }, decisionIcon("M4 2h5l3 3v9H4zM9 2v4h3"), h("span", { title: value }, name), decisionIcon("M4 6l4 4 4-4")), open && h("div", { className: "el-file-menu" }, list((path) => {
+			onChange(path);
+			close();
+		})));
 	}
 	return {
-		CommentForm,
-		Discussion,
-		FileDiff,
-		FilePicker
+		FileList,
+		FilePicker,
+		LineCounts
 	};
 }
 // src/gitlab-connection.ts
@@ -6695,6 +6860,7 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 			role: "status",
 			className: "el-review-status"
 		}, checked?.failed ? "Could not check access to the selected channel." : "Waiting for the selected channel to become available."), checked && canResolve ? h("button", {
+			"data-el-button": "outline",
 			type: "button",
 			style: styles.button,
 			onClick: () => setRefresh((value) => value + 1)
@@ -6705,6 +6871,7 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 			role: "status",
 			className: "el-review-status"
 		}, "Loading reviews…") : null, result.status === "error" ? h("p", { role: "alert" }, result.message) : null, result.skipped ? h("p", { role: "alert" }, `${result.skipped} malformed review roots were skipped.`) : null, result.status === "ready" && !result.reviews.length && !/^#?reviews$/i.test(channelName) && h("div", { className: "el-review-notice" }, h("p", { role: "status" }, result.next || result.crowded ? "No matching reviews in the history loaded so far." : "No Buzz reviews in this channel."), channels.channels.length > 1 && h("button", {
+			"data-el-button": "outline",
 			type: "button",
 			style: styles.button,
 			onClick: () => channelSelect.current?.focus()
@@ -6721,6 +6888,7 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 			servicePubkeys: trust.servicePubkeys,
 			openRoot
 		}), result.crowded && h("p", { style: styles.meta }, "At least 500 reviews share a timestamp. Use the review event ID to open an omitted review."), result.moreError && h("p", { role: "alert" }, result.moreError), result.next && h("button", {
+			"data-el-button": "outline",
 			type: "button",
 			style: styles.button,
 			disabled: result.loadingOlder,
@@ -7421,8 +7589,9 @@ var CONNECT_REASONS = [
 ];
 /** A review this device has no reader for: a normal state, said calmly, never an error. */
 var NoReader = class extends Error {};
-function createProviderReview(rt, { CommentForm, FileDiff }, { openGitLabSection }) {
+function createProviderReview(rt, { CommentForm, FileDiff, FileList, LineCounts }, { openGitLabSection }) {
 	const { ctx, React, h, gitlab } = rt;
+	const { Accordion, Badge, IconButton } = rt.controls;
 	const { useEffect, useState } = React;
 	/**
 	* The last review each panel loaded this session, by viewer and link, newest last: reopening a review draws it at
@@ -7508,6 +7677,9 @@ function createProviderReview(rt, { CommentForm, FileDiff }, { openGitLabSection
 		const [path, setPath] = useState("");
 		const [anchor, setAnchor] = useState(null);
 		const diffRef = React.useRef(null);
+		const fileRef = React.useRef(null);
+		const stepsRef = React.useRef(null);
+		const unreached = React.useRef("");
 		const [baseline, setBaseline] = useState(null);
 		const [fingerprints, setFingerprints] = useState(null);
 		useEffect(() => {
@@ -7565,8 +7737,8 @@ function createProviderReview(rt, { CommentForm, FileDiff }, { openGitLabSection
 				setNotice(input.action !== "read" ? "Confirmed on " + name : current && snapshot.version !== current.version ? "Updated: " + name + " has a new revision since you last looked." : "");
 				return true;
 			} catch (e) {
-				if (input.action === "read" && current && isGitLabRefusal(e) && TRANSIENT.includes(e.reason)) {
-					setNotice(e.message + " Showing what was loaded before.");
+				if (input.action === "read" && current && current.via !== "helper" && isGitLabRefusal(e) && TRANSIENT.includes(e.reason)) {
+					setNotice(unreached.current = e.message + " Showing what was loaded before.");
 					return false;
 				}
 				if (input.action === "read") setData(null);
@@ -7605,9 +7777,16 @@ function createProviderReview(rt, { CommentForm, FileDiff }, { openGitLabSection
 					}, data);
 					if (!live || running.current || next.url !== url) return;
 					if (next.version !== data.version) setNotice("Revision changed. Copy any draft and refresh before posting.");
-					else setData(next);
-				} catch {
-					if (live && !running.current) {
+					else {
+						setData(next);
+						setNotice((shown) => shown === unreached.current ? "" : shown);
+					}
+				} catch (cause) {
+					if (!live || running.current) return;
+					const reason = data.via !== "helper" && isGitLabRefusal(cause) ? cause.reason : null;
+					if (reason === "changed") setNotice(unreached.current = "Revision changed. Copy any draft and refresh before posting.");
+					else if (reason && TRANSIENT.includes(reason)) setNotice(unreached.current = cause.message + " Showing what was loaded before.");
+					else {
 						setData(null);
 						setNotice("Access or connection changed. Refresh this review.");
 					}
@@ -7621,6 +7800,23 @@ function createProviderReview(rt, { CommentForm, FileDiff }, { openGitLabSection
 			};
 		}, [data, hold]);
 		const file = data?.files.find((f) => f.path === path) ?? data?.files[0];
+		const beside = (by) => {
+			const files = data?.files ?? [];
+			let i = file ? files.indexOf(file) : 0;
+			while (files[i] && files[i].path === file?.path) i += by;
+			return files[i];
+		};
+		const step = (by) => {
+			const next = beside(by);
+			if (!next) return;
+			setPath(next.path);
+			const view = fileRef.current;
+			if (view && view.getBoundingClientRect().top < (view.closest(".el-provider")?.getBoundingClientRect().top ?? 0)) view.scrollIntoView({ block: "start" });
+		};
+		useEffect(() => {
+			const steps = [...stepsRef.current?.querySelectorAll("button") ?? []];
+			if (steps.find((b) => b === document.activeElement)?.disabled) steps.find((b) => !b.disabled)?.focus();
+		}, [path]);
 		const button = (text, action, icon) => h(rt.ReviewButton, {
 			size: "sm",
 			variant: "subtle",
@@ -7655,39 +7851,62 @@ function createProviderReview(rt, { CommentForm, FileDiff }, { openGitLabSection
 		const updates = data?.discussions.filter(integrationUpdate) ?? [];
 		const discussions = data?.discussions.filter((d) => !integrationUpdate(d)).sort((a, b) => Number(a.resolved === true) - Number(b.resolved === true)) ?? [];
 		function discussion(d) {
-			if (!data) return null;
 			const line = d.root.anchor;
-			const status = reviewFindings([d], data.head)[0]?.verificationRequested ? "Ready for verification" : d.resolved === true ? "Resolved" : d.resolved === false ? "Open" : "";
+			const status = reviewFindings([d], data?.head)[0]?.verificationRequested ? "Ready for verification" : d.resolved === true ? "Resolved" : d.resolved === false ? "Open" : "";
 			const author = d.root.author || "Unknown";
-			return h("details", {
-				key: d.id,
-				className: "el-provider-thread"
-			}, h("summary", null, h("span", {
-				className: "el-provider-meta",
-				title: "@" + author
-			}, integrationUpdate(d) ? d.root.content.includes("linear-linkback") ? "Linear" : "Review bot" : "@" + author, status && " · " + status, line && " · " + line.path + " · " + line.side + " " + line.line), h("span", { className: "el-provider-excerpt" }, discussionPreview(d.root.content))), line && h("p", { className: "el-provider-meta" }, d.root.commit ? "Reviewed " + d.root.commit.slice(0, 12) : "Original revision unknown", d.root.anchorRevision && " · Line at " + d.root.anchorRevision.slice(0, 12)), [d.root, ...d.replies].map((n) => {
-				const body = readableNote(n.content);
-				return h("div", { key: n.id }, h("p", { className: "el-review-prose" }, "@" + (n.author || "Unknown") + "\n" + body), body !== displayBody(n.content) && h("details", null, h("summary", null, "Original message"), h("p", { className: "el-review-prose" }, displayBody(n.content))));
-			}), (d.root.anchorRevision ?? d.root.commit) === data.head && line && data.files.some((f) => f.path === line.path && !f.partial && f.rows.some((r) => r[lineKey(line.side)] === line.line)) && button("Show line in diff", () => {
-				setPath(line.path);
-				setAnchor({
-					...line,
-					head: data.head
-				});
-			}), d.reply && comment(d.id, "Reply on " + name), data.writable && d.resolvable && button((d.resolved ? "Reopen" : "Resolve") + " on " + name, () => submit({
-				action: d.resolved ? "reopen" : "resolve",
-				thread: d.id,
-				discussionVersion: d.version
-			})));
+			const facts = [
+				integrationUpdate(d) ? d.root.content.includes("linear-linkback") ? "Linear" : "Review bot" : "@" + author,
+				status,
+				line && splitPath(line.path).name + " " + line.side + " line " + line.line
+			].filter(Boolean).join(" · ");
+			const excerpt = discussionPreview(d.root.content);
+			return {
+				value: d.id,
+				label: facts + ": " + excerpt,
+				title: h("span", { className: "el-provider-thread" }, h("span", { className: "el-provider-meta" }, facts), h("span", { className: "el-provider-excerpt" }, excerpt)),
+				content: data && h("div", { className: "el-provider-notes" }, line && h("p", { className: "el-provider-meta" }, line.path + " · ", d.root.commit ? "Reviewed " + d.root.commit.slice(0, 12) : "Original revision unknown", d.root.anchorRevision && " · Line at " + d.root.anchorRevision.slice(0, 12)), [d.root, ...d.replies].map((n) => {
+					const body = readableNote(n.content);
+					return h("div", { key: n.id }, h("p", { className: "el-provider-author" }, "@" + (n.author || "Unknown")), h("p", { className: "el-review-prose" }, body), body !== displayBody(n.content) && h(Accordion, { items: [{
+						value: "original",
+						title: "Original message",
+						content: h("p", { className: "el-review-prose" }, displayBody(n.content))
+					}] }));
+				}), h("div", { className: "el-provider-bar" }, (d.root.anchorRevision ?? d.root.commit) === data.head && line && data.files.some((f) => f.path === line.path && !f.partial && f.rows.some((r) => r[lineKey(line.side)] === line.line)) && button("Show line in diff", () => {
+					setPath(line.path);
+					setAnchor({
+						...line,
+						head: data.head
+					});
+				}), d.reply && reply !== d.id && comment(d.id, "Reply on " + name), data.writable && d.resolvable && button((d.resolved ? "Reopen" : "Resolve") + " on " + name, () => submit({
+					action: d.resolved ? "reopen" : "resolve",
+					thread: d.id,
+					discussionVersion: d.version
+				}))), d.reply && reply === d.id && comment(d.id, "Reply on " + name))
+			};
 		}
+		const totals = data?.files.reduce((sum, f) => ({
+			added: sum.added + lineCounts(f).added,
+			removed: sum.removed + lineCounts(f).removed
+		}), {
+			added: 0,
+			removed: 0
+		});
 		return h("section", {
 			className: "el-provider",
 			"aria-label": name + " review"
-		}, h("div", { className: "el-provider-bar" }, h(rt.ReviewButton, {
+		}, h("div", { className: "el-provider-bar el-provider-top" }, h(rt.ReviewButton, {
 			size: "sm",
 			variant: "ghost",
 			onClick: close
-		}, rt.decisionIcon("M10 3L5 8l5 5M5 8h9"), fromChannel ? "Back to conversation" : "Back to thread"), button("Refresh", () => submit(), "M13 6a5 5 0 1 0 0 5M13 2v4H9"), h("a", { href: url }, "Open in " + name, rt.decisionIcon("M9 2h5v5M14 2L7 9M6 4H2v10h10v-4"))), notice && h("p", { role: "status" }, notice), connect && !busy && h("div", { className: "el-provider-bar" }, h(rt.ReviewButton, {
+		}, rt.decisionIcon("M10 3L5 8l5 5M5 8h9"), fromChannel ? "Back to conversation" : "Back to thread"), h(IconButton, {
+			icon: rt.decisionIcon("M13 6a5 5 0 1 0 0 5M13 2v4H9"),
+			"aria-label": "Refresh",
+			title: "Refresh",
+			disabled: busy,
+			onClick: () => {
+				submit();
+			}
+		}), h("a", { href: url }, "Open in " + name, rt.decisionIcon("M9 2h5v5M14 2L7 9M6 4H2v10h10v-4"))), notice && h("p", { role: "status" }, notice), connect && !busy && h("div", { className: "el-provider-bar" }, h(rt.ReviewButton, {
 			size: "sm",
 			variant: "subtle",
 			onClick: () => {
@@ -7696,25 +7915,77 @@ function createProviderReview(rt, { CommentForm, FileDiff }, { openGitLabSection
 		}, "Connect GitLab")), data && h("div", {
 			key: data.version,
 			className: "el-provider-content"
-		}, h("header", null, h("div", { className: "el-provider-meta" }, reviewRef(link), " · ", data.state), h("h1", null, data.title), h("div", { className: "el-provider-meta" }, data.branch, " · ", h("code", null, data.head.slice(0, 12))), h("div", null, data.reviewers.length ? "Reviewers · " + data.reviewers.join(", ") : "No reviewers assigned")), h("div", { className: "el-provider-meta" }, data.via === "helper" ? (data.writable ? "Posts to " : "Read-only on ") + name + " as @" + data.actor + ". Buzz replies stay in this conversation." + (["merged", "closed"].includes(data.state) ? "" : " Approve and merge on " + name + ".") : "Read-only on GitLab as @" + data.actor + ", read " + (data.via === "glab" ? "through the GitLab CLI on this computer" : "with your GitLab token") + ". Commenting and resolving from Buzz need the desktop review helper. Buzz replies stay in this conversation."), h("div", { className: "el-provider-bar" }, compare && button("Save review progress", rememberPass, "M4 2h8v12l-4-3-4 3z"), changed && baseline && h("span", { role: "status" }, changed.size + (changed.size === 1 ? " file new or changed since " : " files new or changed since ") + String(baseline.head).slice(0, 12)), data.via === "helper" && h("details", null, h("summary", null, "Coding session handoff"), h("p", null, "Send this read request to enrichlayer-review-provider on your computer. The session must verify the branch before editing. This grants no write access."), h("textarea", {
-			readOnly: true,
-			rows: 4,
-			style: styles.input,
-			"aria-label": "Coding session request",
-			onFocus: (e) => e.target.select(),
-			value: JSON.stringify({
-				action: "read",
-				viewer,
-				url,
-				head: data.head
-			})
-		}))), data.partial && h("p", { role: "alert" }, "Some changes have no complete text diff. Inspect them on " + name + "."), h("details", { className: "el-provider-discussions" }, h("summary", null, "Discussions · " + discussions.length, updates.length > 0 && " · " + updates.length + (updates.length === 1 ? " automated update" : " automated updates")), comment("", "Comment on " + name), discussions.map(discussion), updates.length > 0 && h("details", null, h("summary", null, "Automated updates · " + updates.length), updates.map(discussion))), file && h("label", { className: "el-provider-files" }, "Changed files · " + data.files.length, h("select", {
+		}, h("header", null, h("div", { className: "el-provider-ref" }, reviewRef(link), h(Badge, null, data.state)), h("h1", null, data.title), h("div", { className: "el-provider-meta" }, data.branch, " · ", h("code", null, data.head.slice(0, 12))), h("div", null, data.reviewers.length ? "Reviewers · " + data.reviewers.join(", ") : "No reviewers assigned")), h("div", { className: "el-provider-bar" }, compare && button("Save review progress", rememberPass, "M4 2h8v12l-4-3-4 3z"), changed && baseline && h("span", { role: "status" }, changed.size + (changed.size === 1 ? " file new or changed since " : " files new or changed since ") + String(baseline.head).slice(0, 12))), h("div", { className: "el-provider-discussions" }, h(Accordion, {
+			keepMounted: true,
+			headingLevel: 2,
+			variant: "section",
+			items: [{
+				value: "access",
+				title: (data.writable ? "Posts to " : "Read-only on ") + name + " as @" + data.actor,
+				content: h("div", { className: "el-provider-notes" }, h("p", null, data.via === "helper" ? "Buzz replies stay in this conversation." + (["merged", "closed"].includes(data.state) ? "" : " Approve and merge on " + name + ".") : "Read " + (data.via === "glab" ? "through the GitLab CLI on this computer" : "with your GitLab token") + ". Commenting and resolving from Buzz need the desktop review helper. Buzz replies stay in this conversation."), data.via === "helper" && h("label", { className: "el-provider-handoff" }, "Coding session handoff", h("span", { className: "el-provider-meta" }, "Send this read request to enrichlayer-review-provider on your computer. The session must verify the branch before editing. This grants no write access."), h("textarea", {
+					readOnly: true,
+					rows: 4,
+					className: "el-review-control",
+					"aria-label": "Coding session request",
+					onFocus: (e) => e.target.select(),
+					value: JSON.stringify({
+						action: "read",
+						viewer,
+						url,
+						head: data.head
+					})
+				})))
+			}, {
+				value: "discussions",
+				title: "Discussions · " + discussions.length + (updates.length ? " · " + updates.length + (updates.length === 1 ? " automated update" : " automated updates") : ""),
+				content: h("div", { className: "el-provider-notes" }, comment("", "Comment on " + name), discussions.length > 0 && h(Accordion, {
+					keepMounted: true,
+					items: discussions.map(discussion)
+				}), updates.length > 0 && h(Accordion, {
+					keepMounted: true,
+					items: [{
+						value: "updates",
+						title: "Automated updates · " + updates.length,
+						content: h(Accordion, {
+							keepMounted: true,
+							items: updates.map(discussion)
+						})
+					}]
+				}))
+			}]
+		})), data.partial && h("p", {
+			role: "alert",
+			className: "el-provider-meta"
+		}, "Some changes have no complete text diff. Inspect them on " + name + "."), file && totals && h("section", {
+			className: "el-provider-files",
+			"aria-label": "Changed files"
+		}, h("div", { className: "el-provider-files-title" }, h("h2", null, "Changed files · " + data.files.length), h("span", { className: "el-file-counts" }, h("span", { "data-added": "" }, "+" + totals.added), h("span", { "data-removed": "" }, "−" + totals.removed))), h(FileList, {
+			files: data.files,
 			value: file.path,
-			onChange: (e) => setPath(e.target.value)
-		}, data.files.map((f) => h("option", {
-			key: f.path,
-			value: f.path
-		}, (changed?.has(f.path) ? "Changed · " : "") + f.path)))), file && (file.partial ? h("p", null, "Open this file on " + name + ".") : h("div", {
+			changed,
+			onChoose: setPath
+		})), file && h("div", {
+			ref: fileRef,
+			className: "el-provider-file"
+		}, h("div", { className: "el-provider-file-bar" }, h("span", {
+			className: "el-file-name",
+			title: file.path
+		}, h("span", null, splitPath(file.path).name), h("span", { className: "el-file-folder" }, [fileChange(file), splitPath(file.path).folder].filter(Boolean).join(" · "))), h(LineCounts, { file }), data.files.length > 1 && h("span", {
+			ref: stepsRef,
+			className: "el-provider-steps"
+		}, h(IconButton, {
+			icon: rt.decisionIcon("M10 3L5 8l5 5"),
+			"aria-label": "Previous file",
+			title: "Previous file",
+			disabled: !beside(-1),
+			onClick: () => step(-1)
+		}), h(IconButton, {
+			icon: rt.decisionIcon("M6 3l5 5-5 5"),
+			"aria-label": "Next file",
+			title: "Next file",
+			disabled: !beside(1),
+			onClick: () => step(1)
+		}))), file.partial ? h("p", { className: "el-provider-empty" }, "No complete text diff. ", h("a", { href: url }, "Open this file on " + name)) : h("div", {
 			ref: diffRef,
 			"data-el-review": ""
 		}, h(FileDiff, {
@@ -7732,6 +8003,50 @@ function createProviderReview(rt, { CommentForm, FileDiff }, { openGitLabSection
 	}
 	return { ProviderReview };
 }
+// src/host-controls.ts
+function createHostControls(ctx) {
+	const h = ctx.react.createElement;
+	const ui = ctx.reflect?.get?.("ui");
+	function control(name) {
+		const found = fieldOf(ui, name);
+		return typeof found === "function" ? found : void 0;
+	}
+	const Badge = control("Badge") ?? (({ children }) => h("span", { className: "el-review-badge" }, children));
+	const IconButton = control("IconButton") ?? (({ icon, ...props }) => h("button", {
+		type: "button",
+		className: "el-review-action",
+		"data-tone": "ghost",
+		...props
+	}, icon));
+	const SearchField = control("SearchField") ?? (({ value, onValueChange, label, placeholder }) => h("input", {
+		type: "search",
+		className: "el-review-control",
+		"aria-label": label,
+		placeholder,
+		value,
+		onChange: (e) => onValueChange(e.target.value)
+	}));
+	const Select = control("Select") ?? (({ label, value, onValueChange, options }) => h("select", {
+		className: "el-review-control",
+		"aria-label": label,
+		value,
+		onChange: (e) => onValueChange(e.target.value)
+	}, options.map((o) => h("option", {
+		key: o.value,
+		value: o.value
+	}, o.label))));
+	return {
+		Accordion: control("Accordion") ?? (({ items }) => h("div", null, items.map((item) => h("details", {
+			key: item.value,
+			className: "el-review-disclosure"
+		}, h("summary", null, item.title), item.content)))),
+		Badge,
+		IconButton,
+		Popover: control("Popover"),
+		SearchField,
+		Select
+	};
+}
 // src/runtime.ts
 function createReviewRuntime(ctx) {
 	const React = ctx.react;
@@ -7747,6 +8062,7 @@ function createReviewRuntime(ctx) {
 		"aria-busy": loading,
 		...props
 	});
+	const controls = createHostControls(ctx);
 	let stylesheet = null;
 	let mountedSurfaces = 0;
 	function useReviewStyles() {
@@ -7832,6 +8148,7 @@ function createReviewRuntime(ctx) {
 		ctx,
 		React,
 		h,
+		controls,
 		ReviewButton,
 		LoadingRegion,
 		useReviewStyles,
@@ -8505,6 +8822,7 @@ function createWorkspace(rt, { Discussion, FileDiff, FilePicker }, { Decision, R
 		}, diff.status === "loading" ? "Loading…" : "Load diff")), (!loadedForHead || editingCheckout) && h("p", { style: styles.meta }, useHosted ? "Read directly from Artifacts. No local checkout required." : "Load a read-only diff from a local checkout containing this review’s commits."), diff.status === "error" && h("div", null, h("p", { role: "alert" }, diff.message), diff.detail && h("details", null, h("summary", null, useHosted ? "Show diagnostic" : "Show checkout diagnostic"), h("pre", { className: "el-review-diagnostic" }, diff.detail))), diff.files.length ? h(React.Fragment, null, h("div", { className: "el-review-reading-tools" }, h("div", { style: styles.row }, h(FilePicker, {
 			files: diff.files,
 			value: filePath,
+			viewed,
 			onChange: (path) => {
 				if (path !== filePath) setSearchQuery("");
 				setFilePath(path);
@@ -8611,7 +8929,10 @@ function apply(ctx) {
 	announceVersion();
 	const rt = createReviewRuntime(ctx);
 	const { h } = rt;
-	const diffView = createDiffView(rt);
+	const diffView = {
+		...createDiffView(rt),
+		...createFileViews(rt)
+	};
 	const decisions = createDecisionViews(rt);
 	const relayHooks = createRelayHooks(rt);
 	const gitlabViews = createGitLabConnection(rt);

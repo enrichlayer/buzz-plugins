@@ -2,17 +2,18 @@
 // Posting, GitHub and hosted diffs go through the desktop review helper as before. A GitLab merge request is read
 // through the helper when it is installed and answers, and otherwise straight from gitlab.com with the person's own
 // access (gitlab.ts), read-only.
-import type { ChangeEvent, FocusEvent } from "react";
+import type { FocusEvent } from "react";
 import { sha256 } from "./diff";
 import type { DiffView, ProviderAction } from "./diff-view";
+import { fileChange, lineCounts, splitPath, type FileViews } from "./file-list";
 import { GitLabRefusal, isGitLabRefusal, readGitLabReview, type GitLabReason, type GitLabTransport, type GitLabTransportKind } from "./gitlab";
 import type { GitLabConnectionViews } from "./gitlab-connection";
+import type { AccordionItem } from "./host-controls";
 import { displayBody, providerCall, reviewFindings, reviewRef, type ProviderDiscussion, type ForgeLink, type ProviderReview as ProviderReviewData } from "./provider";
 import type { ReviewRuntime } from "./runtime";
 import { errorText } from "./standard/errors";
 import { isPlainObject } from "./standard/json";
 import { writeStored } from "./standard/storage";
-import { styles } from "./styles";
 
 /** A review pass remembered on this device: the head it was at and each file patch's fingerprint, as stored. */
 type ReviewPass = Readonly<{ head?: unknown; hashes: readonly unknown[] }>;
@@ -48,9 +49,10 @@ const CONNECT_REASONS: readonly GitLabReason[] = ["signed-out", "rejected", "sco
 /** A review this device has no reader for: a normal state, said calmly, never an error. */
 class NoReader extends Error {}
 
-export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff }: Pick<DiffView, "CommentForm" | "FileDiff">,
+export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff, FileList, LineCounts }: Pick<DiffView, "CommentForm" | "FileDiff"> & Pick<FileViews, "FileList" | "LineCounts">,
   { openGitLabSection }: Pick<GitLabConnectionViews, "openGitLabSection">) {
   const { ctx, React, h, gitlab } = rt;
+  const { Accordion, Badge, IconButton } = rt.controls;
   const { useEffect, useState } = React;
 
   /**
@@ -139,6 +141,10 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
     const [path, setPath] = useState("");
     const [anchor, setAnchor] = useState<Readonly<{ path: string; side: "old" | "new"; line: number; head: string }> | null>(null);
     const diffRef = React.useRef<HTMLDivElement>(null);
+    const fileRef = React.useRef<HTMLDivElement>(null);
+    const stepsRef = React.useRef<HTMLSpanElement>(null);
+    // The notice a missed background check left, which the next one that gets through takes down.
+    const unreached = React.useRef("");
     const [baseline, setBaseline] = useState<ReviewPass | null>(null);
     const [fingerprints, setFingerprints] = useState<Readonly<{ key: string; version: string; hashes: string[] }> | null>(null);
     useEffect(() => {
@@ -178,9 +184,9 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
           current && snapshot.version !== current.version ? "Updated: " + name + " has a new revision since you last looked." : "");
         return true;
       } catch (e) {
-        if (input.action === "read" && current && isGitLabRefusal(e) && TRANSIENT.includes(e.reason)) {
+        if (input.action === "read" && current && current.via !== "helper" && isGitLabRefusal(e) && TRANSIENT.includes(e.reason)) {
           // GitLab was not reached: keep the copy, and say it may be out of date.
-          setNotice(e.message + " Showing what was loaded before.");
+          setNotice(unreached.current = e.message + " Showing what was loaded before.");
           return false;
         }
         if (input.action === "read") setData(null);
@@ -216,14 +222,41 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
           const next = await load(link, { viewer, url, action:"read" }, data);
           if (!live || running.current || next.url !== url) return;
           if (next.version !== data.version) setNotice("Revision changed. Copy any draft and refresh before posting.");
-          else setData(next);
-        } catch {
-          if (live && !running.current) { setData(null); setNotice("Access or connection changed. Refresh this review."); }
+          else { setData(next); setNotice(shown => shown === unreached.current ? "" : shown); }
+        } catch (cause) {
+          if (!live || running.current) return;
+          // Not reached is not refused: a review read from gitlab.com stays. The desktop helper
+          // gives no reason for a failure, so one it read is removed: that failure may be a refusal.
+          const reason = data.via !== "helper" && isGitLabRefusal(cause) ? cause.reason : null;
+          if (reason === "changed") setNotice(unreached.current = "Revision changed. Copy any draft and refresh before posting.");
+          else if (reason && TRANSIENT.includes(reason)) setNotice(unreached.current = (cause as Error).message + " Showing what was loaded before.");
+          else { setData(null); setNotice("Access or connection changed. Refresh this review."); }
         } finally { checking = false; }
       }, 180000);
       return () => { live = false; clearInterval(timer); };
     }, [data, hold]);
     const file = data?.files.find(f => f.path === path) ?? data?.files[0];
+    // The nearest entry that way with another path: Git can list one path twice (a file replaced by a link).
+    const beside = (by: number) => {
+      const files = data?.files ?? [];
+      let i = file ? files.indexOf(file) : 0;
+      while (files[i] && files[i].path === file?.path) i += by;
+      return files[i];
+    };
+    // Another file from the bar over the diff, which stays in view while a long diff scrolls: start that file at its top.
+    const step = (by: number) => {
+      const next = beside(by);
+      if (!next) return;
+      setPath(next.path);
+      const view = fileRef.current;
+      if (view && view.getBoundingClientRect().top < (view.closest(".el-provider")?.getBoundingClientRect().top ?? 0)) view.scrollIntoView({ block: "start" });
+    };
+    // At the first or last file the button just used turns off: focus moves to the other one rather than being lost.
+    useEffect(() => {
+      const steps = [...stepsRef.current?.querySelectorAll("button") ?? []];
+      const used = steps.find(b => b === document.activeElement);
+      if (used?.disabled) steps.find(b => !b.disabled)?.focus();
+    }, [path]);
     const button = (text: string, action: () => void, icon?: string) => h(rt.ReviewButton,
       { size: "sm", variant: "subtle", disabled: busy, onClick: action }, icon && rt.decisionIcon(icon), text);
     const compare = data && fingerprints?.version === data.version;
@@ -244,71 +277,85 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
     const updates = data?.discussions.filter(integrationUpdate) ?? [];
     const discussions = data?.discussions.filter(d => !integrationUpdate(d))
       .sort((a, b) => Number(a.resolved === true) - Number(b.resolved === true)) ?? [];
-    function discussion(d: ProviderDiscussion) {
-      if (!data) return null;
+    function discussion(d: ProviderDiscussion): AccordionItem {
       const line = d.root.anchor;
-      const status = reviewFindings([d], data.head)[0]?.verificationRequested ? "Ready for verification" :
+      const status = reviewFindings([d], data?.head)[0]?.verificationRequested ? "Ready for verification" :
         d.resolved === true ? "Resolved" : d.resolved === false ? "Open" : "";
       const author = d.root.author || "Unknown";
-      return h("details", { key: d.id, className: "el-provider-thread" },
-        h("summary", null,
-          h("span", { className: "el-provider-meta", title: "@" + author },
-            integrationUpdate(d) ? (d.root.content.includes("linear-linkback") ? "Linear" : "Review bot") : "@" + author,
-            status && " · " + status, line && " · " + line.path + " · " + line.side + " " + line.line),
-          h("span", { className: "el-provider-excerpt" }, discussionPreview(d.root.content))),
-        line && h("p", { className: "el-provider-meta" },
-          d.root.commit ? "Reviewed " + d.root.commit.slice(0,12) : "Original revision unknown",
-          d.root.anchorRevision && " · Line at " + d.root.anchorRevision.slice(0,12)),
-        [d.root, ...d.replies].map(n => {
-          const body = readableNote(n.content);
-          return h("div", { key: n.id },
-            h("p", { className: "el-review-prose" }, "@" + (n.author || "Unknown") + "\n" + body),
-            body !== displayBody(n.content) && h("details", null, h("summary", null, "Original message"),
-              h("p", { className: "el-review-prose" }, displayBody(n.content))));
-        }),
-        (d.root.anchorRevision ?? d.root.commit) === data.head && line && data.files.some(f =>
-          f.path === line.path && !f.partial && f.rows.some(r => r[lineKey(line.side)] === line.line)) &&
-          button("Show line in diff", () => { setPath(line.path); setAnchor({...line,head:data.head}); }),
-        d.reply && comment(d.id, "Reply on " + name),
-        data.writable && d.resolvable && button((d.resolved ? "Reopen" : "Resolve") + " on " + name,
-          () => submit({ action: d.resolved ? "reopen" : "resolve", thread: d.id, discussionVersion: d.version })));
+      const by = integrationUpdate(d) ? (d.root.content.includes("linear-linkback") ? "Linear" : "Review bot") : "@" + author;
+      const facts = [by, status, line && splitPath(line.path).name + " " + line.side + " line " + line.line].filter(Boolean).join(" · ");
+      const excerpt = discussionPreview(d.root.content);
+      return { value: d.id, label: facts + ": " + excerpt,
+        title: h("span", { className: "el-provider-thread" }, h("span", { className: "el-provider-meta" }, facts), h("span", { className: "el-provider-excerpt" }, excerpt)),
+        content: data && h("div", { className: "el-provider-notes" },
+          line && h("p", { className: "el-provider-meta" }, line.path + " · ",
+            d.root.commit ? "Reviewed " + d.root.commit.slice(0,12) : "Original revision unknown",
+            d.root.anchorRevision && " · Line at " + d.root.anchorRevision.slice(0,12)),
+          [d.root, ...d.replies].map(n => {
+            const body = readableNote(n.content);
+            return h("div", { key: n.id },
+              h("p", { className: "el-provider-author" }, "@" + (n.author || "Unknown")),
+              h("p", { className: "el-review-prose" }, body),
+              body !== displayBody(n.content) && h(Accordion, { items: [{ value: "original", title: "Original message",
+                content: h("p", { className: "el-review-prose" }, displayBody(n.content)) }] }));
+          }),
+          h("div", { className: "el-provider-bar" },
+            (d.root.anchorRevision ?? d.root.commit) === data.head && line && data.files.some(f =>
+              f.path === line.path && !f.partial && f.rows.some(r => r[lineKey(line.side)] === line.line)) &&
+              button("Show line in diff", () => { setPath(line.path); setAnchor({...line,head:data.head}); }),
+            d.reply && reply !== d.id && comment(d.id, "Reply on " + name),
+            data.writable && d.resolvable && button((d.resolved ? "Reopen" : "Resolve") + " on " + name,
+              () => submit({ action: d.resolved ? "reopen" : "resolve", thread: d.id, discussionVersion: d.version }))),
+          d.reply && reply === d.id && comment(d.id, "Reply on " + name)) };
     }
+    const totals = data?.files.reduce((sum, f) => ({ added: sum.added + lineCounts(f).added, removed: sum.removed + lineCounts(f).removed }), { added: 0, removed: 0 });
     return h("section", { className: "el-provider", "aria-label": name + " review" },
-      h("div", { className: "el-provider-bar" },
+      h("div", { className: "el-provider-bar el-provider-top" },
         h(rt.ReviewButton, { size: "sm", variant: "ghost", onClick: close }, rt.decisionIcon("M10 3L5 8l5 5M5 8h9"), fromChannel ? "Back to conversation" : "Back to thread"),
-        button("Refresh", () => submit(), "M13 6a5 5 0 1 0 0 5M13 2v4H9"), h("a", { href: url }, "Open in " + name, rt.decisionIcon("M9 2h5v5M14 2L7 9M6 4H2v10h10v-4"))),
+        h(IconButton, { icon: rt.decisionIcon("M13 6a5 5 0 1 0 0 5M13 2v4H9"), "aria-label": "Refresh", title: "Refresh", disabled: busy, onClick: () => { void submit(); } }), h("a", { href: url }, "Open in " + name, rt.decisionIcon("M9 2h5v5M14 2L7 9M6 4H2v10h10v-4"))),
       notice && h("p", { role: "status" }, notice),
       connect && !busy && h("div", { className: "el-provider-bar" },
         h(rt.ReviewButton, { size: "sm", variant: "subtle", onClick: () => { void openGitLabSection(); } }, "Connect GitLab")),
       data && h("div", { key: data.version, className: "el-provider-content" },
         h("header", null,
-          h("div", { className: "el-provider-meta" }, reviewRef(link), " · ", data.state),
+          h("div", { className: "el-provider-ref" }, reviewRef(link), h(Badge, null, data.state)),
           h("h1", null, data.title),
           h("div", { className: "el-provider-meta" }, data.branch, " · ", h("code", null, data.head.slice(0,12))),
           h("div", null, data.reviewers.length ? "Reviewers · " + data.reviewers.join(", ") : "No reviewers assigned")),
-        h("div", { className: "el-provider-meta" }, data.via === "helper"
-          ? (data.writable ? "Posts to " : "Read-only on ") + name + " as @" + data.actor +
-            ". Buzz replies stay in this conversation." + (["merged", "closed"].includes(data.state) ? "" : " Approve and merge on " + name + ".")
-          : "Read-only on GitLab as @" + data.actor + ", read " + (data.via === "glab" ? "through the GitLab CLI on this computer" : "with your GitLab token") +
-            ". Commenting and resolving from Buzz need the desktop review helper. Buzz replies stay in this conversation."),
         h("div", { className: "el-provider-bar" },
           compare && button("Save review progress", rememberPass, "M4 2h8v12l-4-3-4 3z"),
-          changed && baseline && h("span", { role: "status" }, changed.size + (changed.size === 1 ? " file new or changed since " : " files new or changed since ") + String(baseline.head).slice(0,12)),
-          data.via === "helper" && h("details", null, h("summary", null, "Coding session handoff"),
-            h("p", null, "Send this read request to enrichlayer-review-provider on your computer. The session must verify the branch before editing. This grants no write access."),
-            h("textarea", { readOnly: true, rows: 4, style: styles.input, "aria-label": "Coding session request",
-              onFocus: (e: FocusEvent<HTMLTextAreaElement>) => e.target.select(), value: JSON.stringify({ action: "read", viewer, url, head: data.head }) }))),
-        data.partial && h("p", { role: "alert" }, "Some changes have no complete text diff. Inspect them on " + name + "."),
-        h("details", { className: "el-provider-discussions" },
-          h("summary", null, "Discussions · " + discussions.length,
-            updates.length > 0 && " · " + updates.length + (updates.length === 1 ? " automated update" : " automated updates")),
-          comment("", "Comment on " + name),
-          discussions.map(discussion),
-          updates.length > 0 && h("details", null, h("summary", null, "Automated updates · " + updates.length), updates.map(discussion))),
-        file && h("label", { className: "el-provider-files" }, "Changed files · " + data.files.length,
-          h("select", { value: file.path, onChange: (e: ChangeEvent<HTMLSelectElement>) => setPath(e.target.value) },
-            data.files.map(f => h("option", { key: f.path, value: f.path }, (changed?.has(f.path) ? "Changed · " : "") + f.path)))),
-        file && (file.partial ? h("p", null, "Open this file on " + name + ".") :
+          changed && baseline && h("span", { role: "status" }, changed.size + (changed.size === 1 ? " file new or changed since " : " files new or changed since ") + String(baseline.head).slice(0,12))),
+        h("div", { className: "el-provider-discussions" }, h(Accordion, { keepMounted: true, headingLevel: 2, variant: "section", items: [{ value: "access",
+          title: (data.writable ? "Posts to " : "Read-only on ") + name + " as @" + data.actor,
+          content: h("div", { className: "el-provider-notes" },
+            h("p", null, data.via === "helper"
+              ? "Buzz replies stay in this conversation." + (["merged", "closed"].includes(data.state) ? "" : " Approve and merge on " + name + ".")
+              : "Read " + (data.via === "glab" ? "through the GitLab CLI on this computer" : "with your GitLab token") +
+                ". Commenting and resolving from Buzz need the desktop review helper. Buzz replies stay in this conversation."),
+            data.via === "helper" && h("label", { className: "el-provider-handoff" }, "Coding session handoff",
+              h("span", { className: "el-provider-meta" }, "Send this read request to enrichlayer-review-provider on your computer. The session must verify the branch before editing. This grants no write access."),
+              h("textarea", { readOnly: true, rows: 4, className: "el-review-control", "aria-label": "Coding session request",
+                onFocus: (e: FocusEvent<HTMLTextAreaElement>) => e.target.select(), value: JSON.stringify({ action: "read", viewer, url, head: data.head }) }))) }, { value: "discussions",
+          title: "Discussions · " + discussions.length + (updates.length ? " · " + updates.length + (updates.length === 1 ? " automated update" : " automated updates") : ""),
+          content: h("div", { className: "el-provider-notes" },
+            comment("", "Comment on " + name),
+            discussions.length > 0 && h(Accordion, { keepMounted: true, items: discussions.map(discussion) }),
+            updates.length > 0 && h(Accordion, { keepMounted: true, items: [{ value: "updates", title: "Automated updates · " + updates.length,
+              content: h(Accordion, { keepMounted: true, items: updates.map(discussion) }) }] })) }] })),
+        data.partial && h("p", { role: "alert", className: "el-provider-meta" }, "Some changes have no complete text diff. Inspect them on " + name + "."),
+        file && totals && h("section", { className: "el-provider-files", "aria-label": "Changed files" },
+          h("div", { className: "el-provider-files-title" }, h("h2", null, "Changed files · " + data.files.length),
+            h("span", { className: "el-file-counts" }, h("span", { "data-added": "" }, "+" + totals.added), h("span", { "data-removed": "" }, "−" + totals.removed))),
+          h(FileList, { files: data.files, value: file.path, changed, onChoose: setPath })),
+        file && h("div", { ref: fileRef, className: "el-provider-file" },
+          h("div", { className: "el-provider-file-bar" },
+            h("span", { className: "el-file-name", title: file.path }, h("span", null, splitPath(file.path).name),
+              h("span", { className: "el-file-folder" }, [fileChange(file), splitPath(file.path).folder].filter(Boolean).join(" · "))),
+            h(LineCounts, { file }),
+            data.files.length > 1 && h("span", { ref: stepsRef, className: "el-provider-steps" },
+              h(IconButton, { icon: rt.decisionIcon("M10 3L5 8l5 5"), "aria-label": "Previous file", title: "Previous file", disabled: !beside(-1), onClick: () => step(-1) }),
+              h(IconButton, { icon: rt.decisionIcon("M6 3l5 5-5 5"), "aria-label": "Next file", title: "Next file", disabled: !beside(1), onClick: () => step(1) }))),
+          file.partial ? h("p", { className: "el-provider-empty" }, "No complete text diff. ", h("a", { href: url }, "Open this file on " + name)) :
           h("div", { ref: diffRef, "data-el-review": "" }, h(FileDiff, { key: file.path, file, model: { threads: [], provider: name, readOnly: !data.writable },
             highlightSourceIndex: anchor?.path === file.path && anchor.head === data.head ?
               file.rows.findIndex(r => r[lineKey(anchor.side)] === anchor.line) : null,
