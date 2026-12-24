@@ -143,6 +143,8 @@ textarea.el-review-control { resize:vertical; }
 [data-el-review] button:disabled { opacity:.5; cursor:not-allowed !important; }
 [data-el-review] input::placeholder, [data-el-review] textarea::placeholder { color:var(--neutral-11); opacity:1; }
 [data-el-review] :is(input,textarea) { caret-color:var(--accent-11); }
+/* Buzz's own list (standard/choice-list.ts): Buzz's layered styles draw its trigger, not this plugin's button rules. */
+:root:root:root:root:root [data-el-review] button[role="combobox"][data-buzz-ui] { all:revert-layer !important; }
 [data-el-review] ::selection { background:var(--accent-overlay); }
 [data-el-review] [data-segments] { display:inline-flex; gap:2px; padding:2px; height:32px; border:1px solid var(--border-standard,var(--border)); border-radius:8px; background:var(--surface-inset,var(--neutral-1)); flex-shrink:0; }
 [data-el-review] [data-segments] button { border:0 !important; border-radius:6px !important; background:transparent; color:var(--text-subtle,var(--neutral-11)); min-width:56px; min-height:26px !important; height:26px; padding:2px 12px !important; font-size:12px; font-weight:500; flex:1; }
@@ -170,6 +172,7 @@ textarea.el-review-control { resize:vertical; }
 /* The shared component styles this plugin still embeds square every control; a review's own look like Buzz's. */
 :root:root:root:root :is(.el-review-workspace,.el-provider [data-el-review]) button:not(.el-review-line-action,.el-review-list-item,[data-segments] button) { border-radius:var(--radius-capsule,2.125rem) !important; }
 :root:root:root:root :is(.el-review-workspace,.el-provider [data-el-review]) :is(.el-file-picker summary,input,textarea,select,.el-review-summary) { border-radius:var(--radius-control,1.25rem) !important; }
+:root:root:root:root [data-el-review] :is(.el-feedback-summary,.el-visual-form) textarea { border-radius:var(--radius-control,1.25rem) !important; }
 :root:root:root:root .el-review-workspace[data-el-review] :is(.el-file-menu,.el-review-notice) { border-radius:var(--radius-container,1.25rem) !important; }
 @media (hover:hover) { .el-review-workspace .el-review-line:has([data-change=new],[data-change=old]) .el-review-line-action { opacity:.65; } }
 [data-el-review] .el-review-line:hover { background:var(--neutral-3); }

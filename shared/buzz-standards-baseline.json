@@ -724,7 +724,7 @@
       "host-controls": {
         "<button>": 54,
         "<input>": 7,
-        "<select>": 6,
+        "<select>": 3,
         "<textarea>": 9
       },
       "scoped-styles": {

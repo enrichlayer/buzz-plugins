@@ -29,7 +29,7 @@ export function createReviewsPage(
   rt: ReviewRuntime,
   { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, DevelopmentKeysNotice, useArtifactEvents, useServiceKeys, GitLabSection }: ReviewsPageParts,
 ) {
-  const { ctx, React, h, useReviewStyles, useConnection, pageSection } = rt;
+  const { ctx, React, h, ChoiceList, useReviewStyles, useConnection, pageSection } = rt;
   const { useEffect, useRef, useState, useSyncExternalStore } = React;
 
   /** The page's props as it reads them: the route of the target it was opened for (a page target has one). */
@@ -161,8 +161,9 @@ export function createReviewsPage(
     const channel = authorized ? channelId : listReady && (!channelId || missing) ? defaultChannel?.id ?? "" : "";
     const result: BrowserListing = snapshot?.channel === channel ? snapshot : { status: "loading", reviews: [] };
     const channelName = availableChannels.find((entry) => entry.id === channel)?.name ?? channel;
-    const channelSelect = useRef<HTMLSelectElement>(null);
     const listRef = useRef<HTMLElement>(null);
+    /** The channel picker, whichever control draws it. */
+    const channelPicker = () => listRef.current?.querySelector<HTMLElement>("[data-el-page-actions] :is(select, [role=combobox])");
     const returnRow = useRef<Readonly<{ id: string; channel: string; top: number }> | null>(null);
     const returning = useRef(false);
     const opening = Boolean(pending);
@@ -210,8 +211,8 @@ export function createReviewsPage(
       const saved = returnRow.current;
       const row = [...page.querySelectorAll<HTMLElement>("[data-review-id]")].find((node) => node.dataset.reviewId === saved?.id);
       if (saved) page.scrollTop = saved.top;
-      (row ?? channelSelect.current)?.focus({ preventScroll: true });
-      if (!row) channelSelect.current?.scrollIntoView?.({ block: "nearest" });
+      (row ?? channelPicker())?.focus({ preventScroll: true });
+      if (!row) channelPicker()?.scrollIntoView?.({ block: "nearest" });
     }, [selected, result]);
     useEffect(() => { session.channels.ensureList(); }, [session]);
     useEffect(() => {
@@ -276,10 +277,10 @@ export function createReviewsPage(
             ? `${channelName} · ${result.reviews.length} native ${result.reviews.length === 1 ? "review" : "reviews"}`
             : "Reviews you authored or were asked to review.")),
         h("div", { "data-el-page-actions": "" },
-          h("select", { ref: channelSelect, "aria-label": "Review channel", value: channel, onChange: (event) => {
-            setOpenError(""); selectChannel(event.target.value);
-          }, style: styles.input }, !channel && h("option", { value: "", disabled: true }, "Choose a channel"),
-          availableChannels.map((value) => h("option", { key: value.id, value: value.id }, value.name))),
+          h(ChoiceList, { label: "Review channel", value: channel, onValueChange: (next) => {
+            setOpenError(""); selectChannel(next);
+          }, style: styles.input, options: [...channel ? [] : [{ value: "", label: "Choose a channel", disabled: true }],
+            ...availableChannels.map(({ id, name }) => ({ value: id, label: name }))] }),
           h("button", { type: "button", "data-el-button": "outline", style: styles.button,
             disabled: result.status === "loading", onClick: () => setRefresh((value) => value + 1) }, "Refresh reviews"))),
       trust.development ? h(DevelopmentKeysNotice) : null,
@@ -307,7 +308,7 @@ export function createReviewsPage(
 
       result.status === "ready" && !result.reviews.length && !/^#?reviews$/i.test(channelName) && h("div", { className: "el-review-notice" },
         h("p", { role: "status" }, result.next || result.crowded ? "No matching reviews in the history loaded so far." : "No Buzz reviews in this channel."),
-        channels.channels.length > 1 && h("button", { "data-el-button": "outline", type: "button", style: styles.button, onClick: () => channelSelect.current?.focus() }, "Choose another channel")),
+        channels.channels.length > 1 && h("button", { "data-el-button": "outline", type: "button", style: styles.button, onClick: () => channelPicker()?.focus() }, "Choose another channel")),
       channel && /^#?reviews$/i.test(channelName) && h(ChannelLinks, { key: scope + channel, session, scope, channel, refresh }),
       result.reviews.length > 0 && h(ReviewQueue, { reviews: result.reviews, viewer: session.viewer,
         statusEvents, servicePubkeys: trust.servicePubkeys, openRoot }),

@@ -1,7 +1,7 @@
 // The Visual review tab: the capture run's frames, their decisions and discussions, and the reviewer's feedback.
 import type { ChangeEvent, CSSProperties, ReactNode } from "react";
 import { DISPOSITIONS, findingKey, isDisposition } from "./feedback";
-import { createFeedbackControls, type FeedbackControls, type MediaResolver, type PublishFeedback, type ReactApi } from "./feedback-view";
+import { createFeedbackControls, type ChoiceListView, type FeedbackControls, type MediaResolver, type PublishFeedback, type ReactApi } from "./feedback-view";
 import { readVisualReviewDocument, type MediaSession, type ReadDocumentOptions } from "./media";
 import { frameKey, frameTitle, resolveFrame } from "./protocol";
 import type {
@@ -51,10 +51,10 @@ export type VisualReviewTabProps<Thread> = Readonly<{
 type RunProps<Thread> = VisualReviewTabProps<Thread> & Readonly<{ state: ReadyVisualReviewState }>;
 type ShotProps<Thread> = RunProps<Thread> & Readonly<{ controls: FeedbackControls; canEdit: boolean; answers: ReadonlyMap<string, FindingResponse> }>;
 
-export function createVisualReview<Thread>(React: ReactApi) {
+export function createVisualReview<Thread>(React: ReactApi, ChoiceList: ChoiceListView) {
   const h = React.createElement;
   const { useEffect, useState, useRef } = React;
-  const { useFeedback, Finding, PinEditor, FeedbackSummary } = createFeedbackControls(React);
+  const { useFeedback, Finding, PinEditor, FeedbackSummary } = createFeedbackControls(React, ChoiceList);
   function useVisualReviewDocument(session: MediaSession, selection: VisualReviewSelection | null, read: ReadDocument = readVisualReviewDocument): LoadedDocument | null {
     const url = selection?.message?.document?.url ?? null;
     const expectedHash = selection?.message?.document?.declaredSha256 ?? null;

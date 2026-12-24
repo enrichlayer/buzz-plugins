@@ -49,5 +49,6 @@ export const visualReviewStyles = `
 [data-el-review] .el-feedback-summary > label,[data-el-review] .el-visual-form label { display:grid; gap:.25rem; }
 [data-el-review] .el-feedback-summary { margin-top:1rem; }
 [data-el-review] .el-feedback-summary textarea,[data-el-review] .el-visual-form :is(textarea,select) { box-sizing:border-box; max-width:100%; }
+[data-el-review] :is(.el-feedback-summary,.el-visual-form) textarea { padding:var(--space-2, .5rem) var(--space-3, .75rem); border:1px solid var(--border-standard, #e8e8e8); background:var(--surface-panel, transparent); }
 [data-el-review] .el-visual-list > li { overflow-wrap:anywhere; margin-block:.5rem; }
 `;

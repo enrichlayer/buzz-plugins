@@ -117,10 +117,11 @@ function fakeSession({ events = [], failure = null, channels = [{ id: CHANNEL, n
 
 const settle = async () => { for (let i = 0; i < 8; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 5))); };
 
-async function renderPage(connection: object, desktop = false) {
+async function renderPage(connection: object, desktop = false, controls?: object) {
   const dom = installDom();
   const { ctx, registered } = fakeContext({ connection });
   if (desktop) Object.assign(ctx.conversation, { ui: { Workspace: () => null } });
+  if (controls) Object.assign(ctx, { reflect: { get: (name: string) => name === "ui" ? controls : undefined } });
   plugin.apply(host(ctx));
   const root = createRoot(present(document.querySelector("main")));
   await act(() => root.render(React.createElement(registered.pages[0].component, { navigation: {} })));
@@ -205,6 +206,27 @@ test("the Reviews page with no reviews in the channel", async () => {
   const session = fakeSession();
   const { html, dom } = await renderPage({ status: "ready", generation: 1, scope: SCOPE, session });
   assert.equal(html(), expected.EMPTY_HTML);
+  dom.window.close();
+});
+
+test("the Reviews page picks its channel with Buzz's Select where the host has it, and can send focus to it", async () => {
+  type Drawn = { label: string; value: string; onValueChange(value: string): void; groups: { options: { value: string; label: string; disabled?: boolean }[] }[] };
+  let drawn: Drawn | undefined;
+  function Select(props: Drawn) {
+    drawn = props;
+    return React.createElement("button", { type: "button", role: "combobox", "aria-label": props.label }, props.value);
+  }
+  const session = fakeSession({ channels: [{ id: CHANNEL, name: CHANNEL }, { id: "general", name: "general" }] });
+  const { dom } = await renderPage({ status: "ready", generation: 1, scope: SCOPE, session }, false, { Select });
+  assert.equal(document.querySelector("select"), null, "no native select beside Buzz's");
+  assert.equal(present(drawn).label, "Review channel");
+  assert.deepEqual(present(drawn).groups.flatMap((group) => group.options.map((option) => option.value)).filter(Boolean), [CHANNEL, "general"]);
+  await act(async () => present(drawn).onValueChange("general"));
+  await settle();
+  assert.equal(present(drawn).value, "general");
+  const another = present([...document.querySelectorAll("button")].find((node) => node.textContent === "Choose another channel"));
+  await act(async () => another.click());
+  assert.equal(document.activeElement, document.querySelector('[role="combobox"]'), "the picker takes focus");
   dom.window.close();
 });
 

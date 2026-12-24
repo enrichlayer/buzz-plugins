@@ -3,6 +3,7 @@ import type { Context } from "@buzz/author";
 import type { ChangeEvent, ReactNode } from "react";
 import { DISPOSITIONS, PIN_KINDS, emptyVisualFeedback, findingKey, isDisposition, isPinKind, validDeferral } from "./feedback";
 import { frameKey, frameTitle } from "./protocol";
+import type { createChoiceList } from "../standard/choice-list";
 import type {
   Disposition, FeedbackAction, FeedbackSubmission, FeedbackVerdict, FindingResponse, FrameDraft, PinKind, ResolvedShot,
   ShotFinding, VisualDrafts, VisualFeedback,
@@ -10,6 +11,8 @@ import type {
 
 /** Buzz's React (ctx.react). */
 export type ReactApi = Context["react"];
+/** One choice from a list, drawn with Buzz's Select where the host has it. */
+export type ChoiceListView = ReturnType<typeof createChoiceList>;
 /** A relay media URL as the page can show it, or null. */
 export type MediaResolver = (url: string) => string | null;
 /** Saves feedback as a draft or submission; resolves to the queued event's id, or nothing when it was not queued. */
@@ -32,7 +35,7 @@ const isFeedbackVerdict = (value: string): value is FeedbackVerdict => FEEDBACK_
 const feedbackDraft = (value: FrameDraft | VisualFeedback | undefined): VisualFeedback | null =>
   value && "kind" in value ? value : null;
 
-export function createFeedbackControls(React: ReactApi) {
+export function createFeedbackControls(React: ReactApi, ChoiceList: ChoiceListView) {
   const { createElement: h, useEffect, useRef, useState } = React;
   const button = (label: ReactNode, onClick: () => void, props: Readonly<{ disabled?: boolean; "data-el-button"?: string }> = {}) => h("button", { type: "button", "data-el-button": "outline", onClick, ...props }, label);
   function useFeedback(saved: FeedbackSubmission | null | undefined, onPublish: PublishFeedback | undefined, drafts: VisualDrafts | undefined, runId: string): FeedbackControls {
@@ -119,7 +122,11 @@ export function createFeedbackControls(React: ReactApi) {
     const [disposition, setDisposition] = useState<Disposition>("agree");
     const [note, setNote] = useState("");
     const [error, setError] = useState("");
-    const id = React.useId();
+    const form = useRef<HTMLFormElement>(null);
+    // Opening the form puts focus on its first field, whichever control draws the list.
+    useEffect(() => {
+      if (editing) form.current?.querySelector<HTMLElement>("select, [role=combobox]")?.focus();
+    }, [editing]);
     function save(remove: boolean) {
       if (!remove && disposition === "override" && !validDeferral(note)) {
         setError("Enter a Linear issue and a rationale of at least five characters.");
@@ -154,21 +161,21 @@ export function createFeedbackControls(React: ReactApi) {
       }, { disabled: controls.busy }),
       canEdit && editing && h(
         "form",
-        { className: "el-visual-form", onSubmit: (e) => {
+        { ref: form, className: "el-visual-form", onSubmit: (e) => {
           e.preventDefault();
           save(false);
         } },
-        h("label", { htmlFor: id }, "Finding response"),
-        h("select", {
-          id,
+        h("label", null, "Finding response", h(ChoiceList, {
+          label: "Finding response",
+          captioned: true,
           value: disposition,
-          autoFocus: true,
-          onChange: (e: ChangeEvent<HTMLSelectElement>) => {
+          onValueChange: (next) => {
             // The options are the dispositions.
-            if (isDisposition(e.target.value)) setDisposition(e.target.value);
+            if (isDisposition(next)) setDisposition(next);
             setError("");
-          }
-        }, Object.entries(DISPOSITIONS).map(([key, label]) => h("option", { value: key, key }, label))),
+          },
+          options: Object.entries(DISPOSITIONS).map(([value, label]) => ({ value, label }))
+        })),
         h("label", null, disposition === "override" ? "Linear issue and rationale" : "Response note", h("textarea", {
           maxLength: 4e3,
           required: disposition === "override",
@@ -249,10 +256,10 @@ export function createFeedbackControls(React: ReactApi) {
           if (comment.trim()) add();
         } },
         h("output", { "aria-live": "polite" }, "Position " + Math.round(spot.x * 100) + "% across, " + Math.round(spot.y * 100) + "% down"),
-        h("label", null, "Pin type", h("select", { value: kind, onChange: (e: ChangeEvent<HTMLSelectElement>) => {
+        h("label", null, "Pin type", h(ChoiceList, { label: "Pin type", captioned: true, value: kind, onValueChange: (next) => {
           // The options are the pin kinds.
-          if (isPinKind(e.target.value)) setKind(e.target.value);
-        } }, PIN_KINDS.map((k) => h("option", { key: k }, k)))),
+          if (isPinKind(next)) setKind(next);
+        }, options: PIN_KINDS.map((k) => ({ value: k, label: k })) })),
         h("label", null, "Pin comment", h("textarea", { value: comment, required: true, maxLength: 4e3, onChange: (e: ChangeEvent<HTMLTextAreaElement>) => setComment(e.target.value) })),
         h(
           "div",
@@ -301,14 +308,17 @@ export function createFeedbackControls(React: ReactApi) {
       canEdit && h(
         React.Fragment,
         null,
-        h("label", null, "Evidence verdict", h("select", {
+        h("label", null, "Evidence verdict", h(ChoiceList, {
+          label: "Evidence verdict",
+          captioned: true,
           disabled: controls.busy,
           value: value.verdict,
-          onChange: (e: ChangeEvent<HTMLSelectElement>) => {
+          onValueChange: (next) => {
             // The options are the feedback verdicts.
-            if (isFeedbackVerdict(e.target.value)) controls.edit({ ...value, verdict: e.target.value });
-          }
-        }, FEEDBACK_VERDICTS.map((v) => h("option", { key: v, value: v }, { comment: "Comment", approve: "Approve evidence", "request-changes": "Request changes" }[v])))),
+            if (isFeedbackVerdict(next)) controls.edit({ ...value, verdict: next });
+          },
+          options: FEEDBACK_VERDICTS.map((v) => ({ value: v, label: { comment: "Comment", approve: "Approve evidence", "request-changes": "Request changes" }[v] }))
+        })),
         h("label", null, "Feedback summary", h("textarea", { value: value.summary, maxLength: 4e3, disabled: controls.busy, onChange: (e: ChangeEvent<HTMLTextAreaElement>) => controls.edit({ ...value, summary: e.target.value }) })),
         h(
           "div",

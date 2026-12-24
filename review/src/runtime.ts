@@ -3,6 +3,7 @@
 import type { Context } from "@buzz/author";
 import type { ComponentType, ReactNode } from "react";
 import type { PluginButtonProps } from "./standard/host";
+import { createChoiceList } from "./standard/choice-list";
 import { fieldOf } from "./standard/json";
 import { errorText } from "./standard/errors";
 import { createGitLabAccess } from "./gitlab-access";
@@ -30,6 +31,7 @@ export function createReviewRuntime(ctx: Context) {
     : ({ variant, size, loading, ...props }) => h("button", { type: "button", className: "el-review-action", "data-tone": variant, "aria-busy": loading, ...props });
 
   const controls = createHostControls(ctx);
+  const ChoiceList = createChoiceList(ctx);
 
   // One stylesheet for every surface, in the document while any of them is mounted (Buzz's component styles in it
   // reach beyond the plugin's own markup, so it is not left behind once the last surface closes).
@@ -47,7 +49,7 @@ export function createReviewRuntime(ctx: Context) {
     }, []);
   }
 
-  const { useVisualReviewDocument, VisualReviewTab } = VisualReview.createVisualReview<ReviewThread>(React);
+  const { useVisualReviewDocument, VisualReviewTab } = VisualReview.createVisualReview<ReviewThread>(React, ChoiceList);
 
   /** The relay connection, and its session once it is ready. */
   function useConnection() {
@@ -89,7 +91,7 @@ export function createReviewRuntime(ctx: Context) {
   const WorkspaceRefresh = React.createContext<number | null>(null);
 
   return {
-    ctx, React, h, controls, ReviewButton, LoadingRegion, useReviewStyles, useConnection, useQueuedAction, useVisualReviewDocument, VisualReviewTab, plus, decisionIcon,
+    ctx, React, h, controls, ChoiceList, ReviewButton, LoadingRegion, useReviewStyles, useConnection, useQueuedAction, useVisualReviewDocument, VisualReviewTab, plus, decisionIcon,
     pageSection, WorkspaceRefresh, gitlab,
   };
 }

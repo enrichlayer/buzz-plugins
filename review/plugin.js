@@ -1746,6 +1746,7 @@ var visualReviewStyles = `
 [data-el-review] .el-feedback-summary > label,[data-el-review] .el-visual-form label { display:grid; gap:.25rem; }
 [data-el-review] .el-feedback-summary { margin-top:1rem; }
 [data-el-review] .el-feedback-summary textarea,[data-el-review] .el-visual-form :is(textarea,select) { box-sizing:border-box; max-width:100%; }
+[data-el-review] :is(.el-feedback-summary,.el-visual-form) textarea { padding:var(--space-2, .5rem) var(--space-3, .75rem); border:1px solid var(--border-standard, #e8e8e8); background:var(--surface-panel, transparent); }
 [data-el-review] .el-visual-list > li { overflow-wrap:anywhere; margin-block:.5rem; }
 `;
 // src/visual-review/feedback-view.ts
@@ -1757,7 +1758,7 @@ var FEEDBACK_VERDICTS = [
 var isFeedbackVerdict = (value) => FEEDBACK_VERDICTS.some((verdict) => verdict === value);
 /** The feedback kept in the drafts under a run's key (frame drafts never use that key). */
 var feedbackDraft = (value) => value && "kind" in value ? value : null;
-function createFeedbackControls(React) {
+function createFeedbackControls(React, ChoiceList) {
 	const { createElement: h, useEffect, useRef, useState } = React;
 	const button = (label, onClick, props = {}) => h("button", {
 		type: "button",
@@ -1853,7 +1854,10 @@ function createFeedbackControls(React) {
 		const [disposition, setDisposition] = useState("agree");
 		const [note, setNote] = useState("");
 		const [error, setError] = useState("");
-		const id = React.useId();
+		const form = useRef(null);
+		useEffect(() => {
+			if (editing) form.current?.querySelector("select, [role=combobox]")?.focus();
+		}, [editing]);
 		function save(remove) {
 			if (!remove && disposition === "override" && !validDeferral(note)) {
 				setError("Enter a Linear issue and a rationale of at least five characters.");
@@ -1890,23 +1894,25 @@ function createFeedbackControls(React) {
 			setError("");
 			setEditing(true);
 		}, { disabled: controls.busy }), canEdit && editing && h("form", {
+			ref: form,
 			className: "el-visual-form",
 			onSubmit: (e) => {
 				e.preventDefault();
 				save(false);
 			}
-		}, h("label", { htmlFor: id }, "Finding response"), h("select", {
-			id,
+		}, h("label", null, "Finding response", h(ChoiceList, {
+			label: "Finding response",
+			captioned: true,
 			value: disposition,
-			autoFocus: true,
-			onChange: (e) => {
-				if (isDisposition(e.target.value)) setDisposition(e.target.value);
+			onValueChange: (next) => {
+				if (isDisposition(next)) setDisposition(next);
 				setError("");
-			}
-		}, Object.entries(DISPOSITIONS).map(([key, label]) => h("option", {
-			value: key,
-			key
-		}, label))), h("label", null, disposition === "override" ? "Linear issue and rationale" : "Response note", h("textarea", {
+			},
+			options: Object.entries(DISPOSITIONS).map(([value, label]) => ({
+				value,
+				label
+			}))
+		})), h("label", null, disposition === "override" ? "Linear issue and rationale" : "Response note", h("textarea", {
 			maxLength: 4e3,
 			required: disposition === "override",
 			value: note,
@@ -2007,12 +2013,18 @@ function createFeedbackControls(React) {
 				e.preventDefault();
 				if (comment.trim()) add();
 			}
-		}, h("output", { "aria-live": "polite" }, "Position " + Math.round(spot.x * 100) + "% across, " + Math.round(spot.y * 100) + "% down"), h("label", null, "Pin type", h("select", {
+		}, h("output", { "aria-live": "polite" }, "Position " + Math.round(spot.x * 100) + "% across, " + Math.round(spot.y * 100) + "% down"), h("label", null, "Pin type", h(ChoiceList, {
+			label: "Pin type",
+			captioned: true,
 			value: kind,
-			onChange: (e) => {
-				if (isPinKind(e.target.value)) setKind(e.target.value);
-			}
-		}, PIN_KINDS.map((k) => h("option", { key: k }, k)))), h("label", null, "Pin comment", h("textarea", {
+			onValueChange: (next) => {
+				if (isPinKind(next)) setKind(next);
+			},
+			options: PIN_KINDS.map((k) => ({
+				value: k,
+				label: k
+			}))
+		})), h("label", null, "Pin comment", h("textarea", {
 			value: comment,
 			required: true,
 			maxLength: 4e3,
@@ -2029,23 +2041,26 @@ function createFeedbackControls(React) {
 		return h("section", {
 			className: "el-feedback-summary",
 			"aria-label": "Visual feedback submission"
-		}, h("h3", { "data-el-section-title": "" }, "Visual feedback"), submissions.length > 0 && h("details", null, h("summary", null, "Reviewer feedback (" + submissions.length + ")"), submissions.map((row) => h("details", { key: row.id }, h("summary", null, row.signer.slice(0, 12) + " · " + row.action + " · " + row.feedback.verdict), row.action === "submit" && h("small", null, "Submission ", h("code", null, row.id)), h("p", null, row.feedback.summary), h("ul", null, row.feedback.findingResponses.map((f) => h("li", { key: findingKey(f.frame, f.findingIndex) }, frameTitle(f.frame), " · Finding ", f.findingIndex + 1, " · ", DISPOSITIONS[f.disposition], f.note && " · " + f.note)), row.feedback.pins.map((p) => h("li", { key: p.id }, frameTitle(p.frame), " · ", p.kind, " · ", p.comment)))))), canEdit && h(React.Fragment, null, h("label", null, "Evidence verdict", h("select", {
+		}, h("h3", { "data-el-section-title": "" }, "Visual feedback"), submissions.length > 0 && h("details", null, h("summary", null, "Reviewer feedback (" + submissions.length + ")"), submissions.map((row) => h("details", { key: row.id }, h("summary", null, row.signer.slice(0, 12) + " · " + row.action + " · " + row.feedback.verdict), row.action === "submit" && h("small", null, "Submission ", h("code", null, row.id)), h("p", null, row.feedback.summary), h("ul", null, row.feedback.findingResponses.map((f) => h("li", { key: findingKey(f.frame, f.findingIndex) }, frameTitle(f.frame), " · Finding ", f.findingIndex + 1, " · ", DISPOSITIONS[f.disposition], f.note && " · " + f.note)), row.feedback.pins.map((p) => h("li", { key: p.id }, frameTitle(p.frame), " · ", p.kind, " · ", p.comment)))))), canEdit && h(React.Fragment, null, h("label", null, "Evidence verdict", h(ChoiceList, {
+			label: "Evidence verdict",
+			captioned: true,
 			disabled: controls.busy,
 			value: value.verdict,
-			onChange: (e) => {
-				if (isFeedbackVerdict(e.target.value)) controls.edit({
+			onValueChange: (next) => {
+				if (isFeedbackVerdict(next)) controls.edit({
 					...value,
-					verdict: e.target.value
+					verdict: next
 				});
-			}
-		}, FEEDBACK_VERDICTS.map((v) => h("option", {
-			key: v,
-			value: v
-		}, {
-			comment: "Comment",
-			approve: "Approve evidence",
-			"request-changes": "Request changes"
-		}[v])))), h("label", null, "Feedback summary", h("textarea", {
+			},
+			options: FEEDBACK_VERDICTS.map((v) => ({
+				value: v,
+				label: {
+					comment: "Comment",
+					approve: "Approve evidence",
+					"request-changes": "Request changes"
+				}[v]
+			}))
+		})), h("label", null, "Feedback summary", h("textarea", {
 			value: value.summary,
 			maxLength: 4e3,
 			disabled: controls.busy,
@@ -2102,10 +2117,10 @@ var withDraftText = (draft, mode, text) => ({
 	mode,
 	...mode ? { [mode]: text } : {}
 });
-function createVisualReview(React) {
+function createVisualReview(React, ChoiceList) {
 	const h = React.createElement;
 	const { useEffect, useState, useRef } = React;
-	const { useFeedback, Finding, PinEditor, FeedbackSummary } = createFeedbackControls(React);
+	const { useFeedback, Finding, PinEditor, FeedbackSummary } = createFeedbackControls(React, ChoiceList);
 	function useVisualReviewDocument(session, selection, read = readVisualReviewDocument) {
 		const url = selection?.message?.document?.url ?? null;
 		const expectedHash = selection?.message?.document?.declaredSha256 ?? null;
@@ -3742,6 +3757,8 @@ textarea.el-review-control { resize:vertical; }
 [data-el-review] button:disabled { opacity:.5; cursor:not-allowed !important; }
 [data-el-review] input::placeholder, [data-el-review] textarea::placeholder { color:var(--neutral-11); opacity:1; }
 [data-el-review] :is(input,textarea) { caret-color:var(--accent-11); }
+/* Buzz's own list (standard/choice-list.ts): Buzz's layered styles draw its trigger, not this plugin's button rules. */
+:root:root:root:root:root [data-el-review] button[role="combobox"][data-buzz-ui] { all:revert-layer !important; }
 [data-el-review] ::selection { background:var(--accent-overlay); }
 [data-el-review] [data-segments] { display:inline-flex; gap:2px; padding:2px; height:32px; border:1px solid var(--border-standard,var(--border)); border-radius:8px; background:var(--surface-inset,var(--neutral-1)); flex-shrink:0; }
 [data-el-review] [data-segments] button { border:0 !important; border-radius:6px !important; background:transparent; color:var(--text-subtle,var(--neutral-11)); min-width:56px; min-height:26px !important; height:26px; padding:2px 12px !important; font-size:12px; font-weight:500; flex:1; }
@@ -3769,6 +3786,7 @@ textarea.el-review-control { resize:vertical; }
 /* The shared component styles this plugin still embeds square every control; a review's own look like Buzz's. */
 :root:root:root:root :is(.el-review-workspace,.el-provider [data-el-review]) button:not(.el-review-line-action,.el-review-list-item,[data-segments] button) { border-radius:var(--radius-capsule,2.125rem) !important; }
 :root:root:root:root :is(.el-review-workspace,.el-provider [data-el-review]) :is(.el-file-picker summary,input,textarea,select,.el-review-summary) { border-radius:var(--radius-control,1.25rem) !important; }
+:root:root:root:root [data-el-review] :is(.el-feedback-summary,.el-visual-form) textarea { border-radius:var(--radius-control,1.25rem) !important; }
 :root:root:root:root .el-review-workspace[data-el-review] :is(.el-file-menu,.el-review-notice) { border-radius:var(--radius-container,1.25rem) !important; }
 @media (hover:hover) { .el-review-workspace .el-review-line:has([data-change=new],[data-change=old]) .el-review-line-action { opacity:.65; } }
 [data-el-review] .el-review-line:hover { background:var(--neutral-3); }
@@ -6499,7 +6517,7 @@ function registerRepositoryPanel(rt) {
 }
 // src/page.ts
 function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, DevelopmentKeysNotice, useArtifactEvents, useServiceKeys, GitLabSection }) {
-	const { ctx, React, h, useReviewStyles, useConnection, pageSection } = rt;
+	const { ctx, React, h, ChoiceList, useReviewStyles, useConnection, pageSection } = rt;
 	const { useEffect, useRef, useState, useSyncExternalStore } = React;
 	function ReviewPage({ navigation }) {
 		const params = navigation?.target?.route?.params;
@@ -6645,8 +6663,9 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 			reviews: []
 		};
 		const channelName = availableChannels.find((entry) => entry.id === channel)?.name ?? channel;
-		const channelSelect = useRef(null);
 		const listRef = useRef(null);
+		/** The channel picker, whichever control draws it. */
+		const channelPicker = () => listRef.current?.querySelector("[data-el-page-actions] :is(select, [role=combobox])");
 		const returnRow = useRef(null);
 		const returning = useRef(false);
 		const opening = Boolean(pending);
@@ -6695,8 +6714,8 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 			const saved = returnRow.current;
 			const row = [...page.querySelectorAll("[data-review-id]")].find((node) => node.dataset.reviewId === saved?.id);
 			if (saved) page.scrollTop = saved.top;
-			(row ?? channelSelect.current)?.focus({ preventScroll: true });
-			if (!row) channelSelect.current?.scrollIntoView?.({ block: "nearest" });
+			(row ?? channelPicker())?.focus({ preventScroll: true });
+			if (!row) channelPicker()?.scrollIntoView?.({ block: "nearest" });
 		}, [selected, result]);
 		useEffect(() => {
 			session.channels.ensureList();
@@ -6806,22 +6825,23 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 			"data-el-review": "",
 			style: styles.page,
 			"aria-label": "Reviews"
-		}, h("header", { "data-el-page-header": "" }, h("div", null, h("h1", { "data-el-page-title": "" }, "Reviews"), h("p", { "data-el-page-description": "" }, result.status === "ready" && channel ? `${channelName} · ${result.reviews.length} native ${result.reviews.length === 1 ? "review" : "reviews"}` : "Reviews you authored or were asked to review.")), h("div", { "data-el-page-actions": "" }, h("select", {
-			ref: channelSelect,
-			"aria-label": "Review channel",
+		}, h("header", { "data-el-page-header": "" }, h("div", null, h("h1", { "data-el-page-title": "" }, "Reviews"), h("p", { "data-el-page-description": "" }, result.status === "ready" && channel ? `${channelName} · ${result.reviews.length} native ${result.reviews.length === 1 ? "review" : "reviews"}` : "Reviews you authored or were asked to review.")), h("div", { "data-el-page-actions": "" }, h(ChoiceList, {
+			label: "Review channel",
 			value: channel,
-			onChange: (event) => {
+			onValueChange: (next) => {
 				setOpenError("");
-				selectChannel(event.target.value);
+				selectChannel(next);
 			},
-			style: styles.input
-		}, !channel && h("option", {
-			value: "",
-			disabled: true
-		}, "Choose a channel"), availableChannels.map((value) => h("option", {
-			key: value.id,
-			value: value.id
-		}, value.name))), h("button", {
+			style: styles.input,
+			options: [...channel ? [] : [{
+				value: "",
+				label: "Choose a channel",
+				disabled: true
+			}], ...availableChannels.map(({ id, name }) => ({
+				value: id,
+				label: name
+			}))]
+		}), h("button", {
 			type: "button",
 			"data-el-button": "outline",
 			style: styles.button,
@@ -6874,7 +6894,7 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 			"data-el-button": "outline",
 			type: "button",
 			style: styles.button,
-			onClick: () => channelSelect.current?.focus()
+			onClick: () => channelPicker()?.focus()
 		}, "Choose another channel")), channel && /^#?reviews$/i.test(channelName) && h(ChannelLinks, {
 			key: scope + channel,
 			session,
@@ -8003,6 +8023,47 @@ function createProviderReview(rt, { CommentForm, FileDiff, FileList, LineCounts 
 	}
 	return { ProviderReview };
 }
+// src/standard/choice-list.ts
+function createChoiceList(ctx) {
+	const h = ctx.react.createElement;
+	function hostSelect() {
+		try {
+			const found = fieldOf(ctx.reflect?.get?.("ui"), "Select");
+			return typeof found === "function" ? found : null;
+		} catch {
+			return null;
+		}
+	}
+	return function ChoiceList({ label, value, onValueChange, options, groups = [], disabled = false, captioned = false, style }) {
+		const Select = hostSelect();
+		if (Select) return h(Select, {
+			label,
+			value,
+			onValueChange,
+			disabled,
+			variant: "compact",
+			groups: options.length ? [{
+				label: "",
+				options
+			}, ...groups] : groups
+		});
+		const option = (choice) => h("option", {
+			key: choice.value,
+			value: choice.value,
+			disabled: choice.disabled
+		}, choice.label);
+		return h("select", {
+			"aria-label": captioned ? void 0 : label,
+			value,
+			disabled,
+			style,
+			onChange: (event) => onValueChange(event.currentTarget.value)
+		}, options.map(option), groups.map((group) => h("optgroup", {
+			key: group.label,
+			label: group.label
+		}, group.options.map(option))));
+	};
+}
 // src/host-controls.ts
 function createHostControls(ctx) {
 	const h = ctx.react.createElement;
@@ -8063,6 +8124,7 @@ function createReviewRuntime(ctx) {
 		...props
 	});
 	const controls = createHostControls(ctx);
+	const ChoiceList = createChoiceList(ctx);
 	let stylesheet = null;
 	let mountedSurfaces = 0;
 	function useReviewStyles() {
@@ -8078,7 +8140,7 @@ function createReviewRuntime(ctx) {
 			};
 		}, []);
 	}
-	const { useVisualReviewDocument, VisualReviewTab } = createVisualReview(React);
+	const { useVisualReviewDocument, VisualReviewTab } = createVisualReview(React, ChoiceList);
 	/** The relay connection, and its session once it is ready. */
 	function useConnection() {
 		const connection = React.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot, ctx.relay.snapshot);
@@ -8149,6 +8211,7 @@ function createReviewRuntime(ctx) {
 		React,
 		h,
 		controls,
+		ChoiceList,
 		ReviewButton,
 		LoadingRegion,
 		useReviewStyles,
