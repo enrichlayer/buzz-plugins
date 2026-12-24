@@ -10,6 +10,7 @@ export const AGENT_WORK_CSS = `
 :root:root [data-el-deck] .el-agent-form .el-deck-field { margin:0; max-width:none; }
 :root:root [data-el-deck] .el-agent-form .el-deck-notice { margin:0; }
 :root:root [data-el-deck] .el-agent-tools .el-deck-notice { background:transparent; }
+:root:root [data-el-deck] .el-agent-tools .el-deck-notice .el-agent-actions { margin-block-start:var(--space-3, .75rem); }
 :root:root [data-el-deck] .el-agent-form .el-deck-strong { font-weight:500; }
 :root:root [data-el-deck] .el-agent-fields { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap:var(--space-3, .75rem); align-items:end; }
 :root:root [data-el-deck] :is(.el-agent-actions, .el-agent-start-row, .el-agent-tools-row) { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2, .5rem) var(--space-3, .75rem); min-width:0; }
@@ -23,7 +24,7 @@ export const AGENT_WORK_CSS = `
 :root:root [data-el-deck] .el-deck-fleet .el-deck-table-actions { flex-wrap:wrap; }
 :root:root [data-el-deck] .el-agent-toolbar { overflow-wrap:normal; }
 :root:root [data-el-deck] .el-agent-whose { flex:0 0 13rem; }
-:root:root [data-el-deck] .el-agent-toolbar > .el-deck-field:nth-child(2) { flex:0 1 11rem; }
+:root:root [data-el-deck] .el-agent-toolbar > .el-deck-field:is(:nth-child(2), :nth-child(3)) { flex:0 1 11rem; }
 @container operator (min-width:561px) { :root:root [data-el-deck] .el-deck-fleet .el-deck-table td:last-child:not([colspan]) { width:45%; } }
 :root:root [data-el-deck] .el-agent-reading { min-height:1.5em; margin-block:0 var(--space-3, .75rem); }
 :root:root [data-el-deck] .el-agent-branch { overflow-wrap:anywhere; font-weight:400; }

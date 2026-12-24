@@ -28,12 +28,13 @@ export function createFleetSessions(rt: DeckRuntime, ui: DeckParts, work: AgentW
   const ChoiceList = createChoiceList(ctx);
 
   /** The observation's sessions in Enrich Layer repositories, and how many are held back: outside one, or not checked
-   * yet. Checks new folders, and reads the open tabs again, with every observation. */
+   * yet. When the check cannot run, such as without its helper, the person can choose to see the unchecked ones too. Checks new folders, and reads the open tabs again, with every observation. */
   function useFleetSessions(data: FleetSnapshot): { shown: readonly FleetSession[]; held: number } {
     work.useAgentWork();
     const loaded = list(data.sessions);
     useEffect(() => { void work.readSessions(loaded.flatMap((session) => session.cwd?.startsWith("/") ? [session.cwd] : [])); }, [data.sessions, data.generatedAt]);
-    const shown = loaded.filter((session) => session.cwd && work.folder(session.cwd));
+    const unchecked = work.showsUnchecked() && work.sessions().error !== null;
+    const shown = loaded.filter((session) => session.cwd ? work.folder(session.cwd) ?? unchecked : unchecked);
     return { shown, held: loaded.length - shown.length };
   }
 
@@ -77,7 +78,9 @@ export function createFleetSessions(rt: DeckRuntime, ui: DeckParts, work: AgentW
         h(Button, { onClick: () => setOpen(!open) }, "Start session"),
         notes.map((note) => h("p", { key: note, className: "el-deck-meta", role: "status" }, note)),
         reading.value && !reading.loading ? h("p", { className: "el-deck-meta" }, "Tabs read ", h(Time, { value: reading.value.observedAt })) : null),
-      reading.error ? h(Notice, { title: held ? `${formatNumber(held)} sessions are not shown: their repositories could not be checked` : "The open tabs could not be read", tone: "danger" }, reading.error) : null,
+      reading.error ? h(Notice, { title: held ? `${formatNumber(held)} sessions are not shown: their repositories could not be checked` : "The open tabs could not be read", tone: "danger" }, reading.error,
+        held || work.showsUnchecked() ? h("div", { className: "el-agent-actions" }, h(Button, { onClick: () => work.setShowUnchecked(!work.showsUnchecked()) },
+          work.showsUnchecked() ? "Hide unchecked sessions" : "Show them anyway")) : null) : null,
       open ? h(StartSession, { onDone: () => setOpen(false) }) : null,
       started && !started.busy && started.result ? h(Started, { message: started.result.message, tab: started.result.tab }) : null);
   }

@@ -2,7 +2,7 @@
 // changed; opening its preview, attaching to its agent, and starting one for an issue. A workspace someone else holds is
 // shown with its holder and no controls, and the helper asks el-git again who holds one before it touches it.
 import type { FormEvent, ReactElement } from "react";
-import type { ActionState, AgentWork, Workspace } from "./agent-work";
+import type { ActionState, AgentWork, AttachAgent, Workspace } from "./agent-work";
 import { FACTORY_CHECKOUTS } from "./agent-work";
 import type { AgentControls } from "./agent-work-controls";
 import { ISSUE_ID } from "./operations";
@@ -31,6 +31,7 @@ export function createWorkspacesView(rt: DeckRuntime, ui: DeckParts, work: Agent
     const [everyone, setEveryone] = useState(false);
     const [query, setQuery] = useState("");
     const [limit, setLimit] = useState(PAGE);
+    const [agent, setAgent] = useState<AttachAgent>("claude");
     const { value, loading, error } = work.workspaces(checkout, everyone);
     useEffect(() => {
       const last = work.workspaces(checkout, everyone).value;
@@ -39,7 +40,7 @@ export function createWorkspacesView(rt: DeckRuntime, ui: DeckParts, work: Agent
     const you = work.workspaces(checkout, false).value?.you ?? null;
     const rows = (value?.rows ?? []).filter((row) => matches({ issue: row.issue, branch: row.branch, holder: row.owner, alias: row.alias, state: row.state, repository: row.repository }, query));
     const live = rows.filter((row) => row.live), rest = rows.filter((row) => !row.live);
-    const draw = (row: Workspace) => h(WorkspaceRow, { key: row.id, checkout, row, mine: row.owner !== null && row.owner === you });
+    const draw = (row: Workspace) => h(WorkspaceRow, { key: row.id, checkout, row, agent, mine: row.owner !== null && row.owner === you });
     const partial = value && value.rows.length < value.total;
     return h(React.Fragment, null,
       h(StartWorkspace, { checkout }),
@@ -47,6 +48,8 @@ export function createWorkspacesView(rt: DeckRuntime, ui: DeckParts, work: Agent
         h(Filter, { value: query, onChange: setQuery, label: "Filter workspaces", placeholder: "Issue, branch, or holder…" }),
         h("div", { className: "el-deck-field" }, h("span", null, "Checkout"),
           h(ChoiceList, { label: "Checkout", value: checkout, onValueChange: (next) => { setCheckout(next); setLimit(PAGE); }, options: FACTORY_CHECKOUTS.map((name) => ({ value: name, label: name })) })),
+        h("div", { className: "el-deck-field" }, h("span", null, "Attach with"),
+          h(ChoiceList, { label: "Attach with", value: agent, onValueChange: (next) => setAgent(next === "codex" ? "codex" : "claude"), options: [{ value: "claude", label: "Claude" }, { value: "codex", label: "Codex" }] })),
         h("div", { className: "el-agent-whose" }, h(Tabs, { label: "Whose workspaces", value: everyone ? "everyone" : "yours", onValueChange: (next) => { setEveryone(next === "everyone"); setLimit(PAGE); },
           items: [{ value: "yours", label: "Yours" }, { value: "everyone", label: "Everyone’s" }] })),
         h(Button, { disabled: loading, onClick: () => void work.readWorkspaces(checkout, everyone) }, loading ? "Reading…" : "Refresh")),
@@ -65,7 +68,7 @@ export function createWorkspacesView(rt: DeckRuntime, ui: DeckParts, work: Agent
       rest.length > limit ? h("div", { className: "el-agent-actions" }, h(Button, { onClick: () => setLimit(limit + PAGE) }, `Show ${formatNumber(Math.min(PAGE, rest.length - limit))} more`)) : null);
   }
 
-  function WorkspaceRow({ checkout, row, mine }: { checkout: string; row: Workspace; mine: boolean }): ReactElement {
+  function WorkspaceRow({ checkout, row, agent, mine }: { checkout: string; row: Workspace; agent: AttachAgent; mine: boolean }): ReactElement {
     const action = work.action(`workspace:${row.id}`);
     const name = row.issue ?? row.branch ?? row.alias;
     const attachable = ATTACHABLE.includes(row.state ?? "");
@@ -78,7 +81,7 @@ export function createWorkspacesView(rt: DeckRuntime, ui: DeckParts, work: Agent
         h("td", null, h(Status, { label: stateLabel(row.state ?? "unknown"), tone: row.live ? "success" : "neutral" })),
         h("td", null, row.updatedAt ? h(Time, { value: row.updatedAt }) : "Not reported"),
         h("td", null, mine ? h("div", { className: "el-deck-table-actions" },
-          h(Button, { disabled: action?.busy || !attachable, "aria-label": `Attach to ${name}, ${row.alias}`, onClick: () => void work.attach(checkout, row) }, "Attach"),
+          h(Button, { disabled: action?.busy || !attachable, "aria-label": `Attach to ${name}, ${row.alias}`, onClick: () => void work.attach(checkout, row, agent) }, "Attach"),
           h(Button, { disabled: action?.busy || !attachable, "aria-label": `Open preview of ${name}, ${row.alias}`, onClick: () => void work.checkPreview(checkout, row) }, "Open preview"))
           : h("span", { className: "el-deck-meta" }, "Held by someone else"))),
       action ? h("tr", { className: "el-agent-result" }, h("td", { colSpan: 5 }, h(WorkspaceResult, { checkout, row, action }))) : null);

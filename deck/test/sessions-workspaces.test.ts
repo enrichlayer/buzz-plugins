@@ -179,7 +179,7 @@ test("Factory workspaces: attach names the workspace and shows a refusal word fo
   const refusal = "This workspace is held by person:7. It was left as it is.";
   const page = await open(t, "Factory workspaces", helper({ attach: () => ({ refusal }) }));
   await page.click("Attach to DEV-101, aaaa");
-  assert.deepEqual(only(page.requests, "attach"), [{ op: "attach", checkout: "tools", workspace: MINE.id }]);
+  assert.deepEqual(only(page.requests, "attach"), [{ op: "attach", checkout: "tools", workspace: MINE.id, agent: "claude" }]);
   assert.equal(page.main.querySelector(".el-agent-result [role=alert]")?.textContent, refusal);
   await page.click("Dismiss the result for DEV-101");
   assert.equal(page.main.querySelector(".el-agent-result"), null);
@@ -217,12 +217,17 @@ test("Fleet: only sessions in Enrich Layer repositories appear, and none before 
   assert.deepEqual(JSON.parse(present(page.win.localStorage.getItem("enrichlayer.deck.fleet-folders.v1"))), ["/home/x/code/tools", "/home/x/code/lander"], "folders outside are not kept");
 });
 
-test("Fleet: when the check fails, the sessions stay hidden and the reason is shown", async (t) => {
+test("Fleet: when the check fails, the sessions stay hidden until asked for, and the reason is shown", async (t) => {
   const page = await open(t, "Fleet", null);
   assert.match(page.content(), /4 sessions are not shown: their repositories could not be checked/);
   assert.match(page.content(), /Could not start enrichlayer-agent-work\. Install the helper with helpers\/agent-work\/install\.sh/);
   assert.ok(!page.content().includes("Fix the pipeline"));
   assert.ok(!page.content().includes("No agent sessions are reported"));
+  await page.click("Show them anyway");
+  for (const title of ["Fix the pipeline", "Folderless"]) assert.ok(page.content().includes(title), title);
+  assert.match(page.content(), /Install the helper/, "the reason stays");
+  await page.click("Hide unchecked sessions");
+  assert.ok(!page.content().includes("Fix the pipeline"));
 });
 
 test("Fleet: go to a session's tab, say when it has none, and open its thread", async (t) => {

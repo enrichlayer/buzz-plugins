@@ -42,10 +42,13 @@ export type Reading<T> = Readonly<{ value: T | null; loading: boolean; error: st
 export type ActionState = Readonly<{ busy: boolean; progress: string; error: string | null; result: ActionResult | null }>;
 export type ActionResult = Readonly<{ message: string; url?: string | undefined; tab?: string | undefined; notReady?: boolean }>;
 
+/** The agents el-git can run in a workspace. */
+export type AttachAgent = "claude" | "codex";
 /** The helper's operations, as helpers/agent-work/agent-work.mjs accepts them. */
 type HelperRequest =
   | { op: "workspaces"; checkout: string; everyone: boolean }
-  | { op: "preview" | "serve" | "attach"; checkout: string; workspace: string }
+  | { op: "preview" | "serve"; checkout: string; workspace: string }
+  | { op: "attach"; checkout: string; workspace: string; agent: AttachAgent }
   | { op: "start"; checkout: string; issue: string }
   | { op: "sessions"; folders: readonly string[] }
   | { op: "focus"; tab: string }
@@ -120,6 +123,7 @@ export function createAgentWork(rt: DeckRuntime) {
   const folders = new Map<string, boolean>(savedFolders.map((folder) => [folder, true]));
   let sessions: Reading<SessionReading> = EMPTY;
   let sessionRead: Promise<void> | null = null;
+  let showUnchecked = false;
   /** List readings run one after another: each keeps el-git busy for a while. */
   let queue: Promise<void> = Promise.resolve();
 
@@ -200,11 +204,14 @@ export function createAgentWork(rt: DeckRuntime) {
     sessions: () => sessions,
     /** Whether a folder is in an Enrich Layer repository: undefined until it was checked. */
     folder: (path: string): boolean | undefined => folders.get(path),
+    /** Whether the person asked to see the sessions whose folders could not be checked. It lasts until Operator closes. */
+    showsUnchecked: () => showUnchecked,
+    setShowUnchecked(next: boolean): void { showUnchecked = next; changed(); },
     action: (key: string): ActionState | null => actions.get(key) ?? null,
     dismiss(key: string): void { if (!actions.get(key)?.busy && actions.delete(key)) changed(); },
     checkPreview: (checkout: string, row: Workspace) => act(`workspace:${row.id}`, "Checking the preview", { op: "preview", checkout, workspace: row.id }, preview),
     servePreview: (checkout: string, row: Workspace) => act(`workspace:${row.id}`, "Starting the preview", { op: "serve", checkout, workspace: row.id }, preview),
-    attach: (checkout: string, row: Workspace) => act(`workspace:${row.id}`, "Attaching", { op: "attach", checkout, workspace: row.id },
+    attach: (checkout: string, row: Workspace, agent: AttachAgent) => act(`workspace:${row.id}`, "Attaching", { op: "attach", checkout, workspace: row.id, agent },
       (value) => ({ message: `Opened in the Rex session ${text(value.session, 80) ?? ""}.` })),
     async start(checkout: string, issue: string): Promise<boolean> {
       const result = await act(`start:${checkout}`, "Starting", { op: "start", checkout, issue }, (value) => ({ message: `The workspace for ${issue} is ready. ${text(value.detail, 1000) ?? ""}`.trim() }));

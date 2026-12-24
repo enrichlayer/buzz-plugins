@@ -121,6 +121,7 @@ const FIELDS = {
   folders: (value) => Array.isArray(value) && value.length <= MAX_FOLDERS && value.every((folder) => isString(folder, 1_024) && isAbsolute(folder)),
   tab: (value) => isString(value, 64) && BLOCK_ID.test(value),
   label: (value) => isString(value, 60) && LABEL.test(value),
+  agent: (value) => value === "claude" || value === "codex",
   profile: (value) => value === null || (isString(value, 64) && PROFILE.test(value)),
   brief: (value) => isString(value, MAX_BRIEF) && value.trim().length > 0,
 };
@@ -129,7 +130,7 @@ export const OPERATIONS = {
   workspaces: { fields: ["checkout", "everyone"], run: listWorkspaces },
   preview: { fields: ["checkout", "workspace"], run: checkPreview },
   serve: { fields: ["checkout", "workspace"], run: servePreview },
-  attach: { fields: ["checkout", "workspace"], run: attachWorkspace },
+  attach: { fields: ["checkout", "workspace", "agent"], run: attachWorkspace },
   start: { fields: ["checkout", "issue"], run: startWorkspace },
   sessions: { fields: ["folders"], run: listSessions },
   focus: { fields: ["tab"], run: focusTab },
@@ -250,7 +251,7 @@ async function startWorkspace({ checkout, issue }, ports) {
   if (answer.code !== 0 || answer.data?.outcome !== "started") throw new Refusal(commandReason(answer, "el-git did not start the workspace."));
   return { issue, workspace: WORKSPACE_ID.test(answer.data.workspaceId) ? answer.data.workspaceId : null, detail: safeText(answer.data.detail, 1_000) };
 }
-async function attachWorkspace({ checkout, workspace }, ports) {
+async function attachWorkspace({ checkout, workspace, agent }, ports) {
   const folder = await checkoutFolder(checkout, ports);
   const mine = await requireMine(workspace, folder, ports);
   const before = new Set((await rexSessions(ports)).map((session) => session.session_id));
@@ -258,7 +259,7 @@ async function attachWorkspace({ checkout, workspace }, ports) {
   // attach names its Rex session factory-<issue>, or factory-<ssh alias> without an issue.
   const prefix = ISSUE.test(mine.issueId) ? `factory-${mine.issueId.toLowerCase()}` : "factory-";
   const opened = async () => (await rexSessions(ports)).find((session) => !before.has(session.session_id) && String(session.label).startsWith(prefix));
-  const session = await ports.attachDetached(["factory", "workspace", "attach", "--workspace", workspace, "--ui", "tmux", "--client", "rex"], folder, opened, ports.progress);
+  const session = await ports.attachDetached(["factory", "workspace", "attach", "--workspace", workspace, "--agent", agent, "--ui", "tmux", "--client", "rex"], folder, opened, ports.progress);
   await showRex(ports);
   return { session: safeText(session.label, 80) };
 }

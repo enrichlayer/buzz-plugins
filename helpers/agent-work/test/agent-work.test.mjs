@@ -49,7 +49,8 @@ test("Requests: only the listed operations, each with exactly its fields", () =>
     "", "null", "[]", "not json", '{"op":"run","command":"ls"}', '{"op":"constructor"}', '{"op":"__proto__"}',
     '{"op":"workspaces","checkout":"tools"}', '{"op":"workspaces","checkout":"../tools","everyone":false}', '{"op":"workspaces","checkout":"tools","everyone":"yes"}',
     '{"op":"start","checkout":"tools","issue":"DEV-1; ls"}', '{"op":"start","checkout":"tools","issue":"--branch"}', '{"op":"start","checkout":"tools","issue":"DEV-1","branch":"x"}',
-    '{"op":"attach","checkout":"tools","workspace":"ws-abc"}', JSON.stringify({ op: "attach", checkout: "tools", workspace: `${id("a")}\n` }),
+    '{"op":"attach","checkout":"tools","workspace":"ws-abc","agent":"claude"}', JSON.stringify({ op: "attach", checkout: "tools", workspace: `${id("a")}\n`, agent: "claude" }),
+    JSON.stringify({ op: "attach", checkout: "tools", workspace: id("a"), agent: "--no-connect" }), JSON.stringify({ op: "attach", checkout: "tools", workspace: id("a") }),
     '{"op":"focus","tab":"left"}', '{"op":"sessions","folders":["relative"]}', '{"op":"sessions","folders":["/a\\u0000b"]}', JSON.stringify({ op: "sessions", folders: Array(201).fill("/a") }),
     '{"op":"open","repository":"personal","label":"a","profile":null,"brief":"x"}', '{"op":"open","repository":"tools","label":"--dry-run","profile":null,"brief":"x"}',
     '{"op":"open","repository":"tools","label":"a","profile":"--root","brief":"x"}', '{"op":"open","repository":"tools","label":"a","profile":null,"brief":"  "}',
@@ -93,15 +94,15 @@ test("workspaces: a failed list and a missing checkout give the reason", async (
 test("attach and serve: a workspace someone else holds is named and never touched", async (t) => {
   const sessions = (args) => json({ data: { sessions: args.includes("--all") ? [workspace({ owner: "person:2" })] : [] } });
   const { ask, ran, calls } = world(t, { "el-git": sessions });
-  for (const op of ["attach", "serve"]) await assert.rejects(ask({ op, checkout: "tools", workspace: id("a") }), { message: "This workspace is held by person:2. It was left as it is." });
+  for (const op of ["attach", "serve"]) await assert.rejects(ask({ op, checkout: "tools", workspace: id("a"), ...(op === "attach" ? { agent: "claude" } : {}) }), { message: "This workspace is held by person:2. It was left as it is." });
   assert.ok(ran("el-git").every((args) => args[2] === "sessions"));
   assert.ok(!calls.some((call) => call[0] === "el-git (detached)" || call[0] === "rex"));
 });
 
 test("attach: my workspace opens through el-git in a Rex tab, then Rex comes forward", async (t) => {
   const { ask, calls, ran } = world(t, { "el-git": () => json({ data: { sessions: [workspace()] } }), rex: () => json({ sessions: [] }), open: () => json({}) });
-  assert.deepEqual(await ask({ op: "attach", checkout: "tools", workspace: id("a") }), { session: "factory-dev-1" });
-  assert.deepEqual(ran("el-git (detached)"), [["factory", "workspace", "attach", "--workspace", id("a"), "--ui", "tmux", "--client", "rex"]]);
+  assert.deepEqual(await ask({ op: "attach", checkout: "tools", workspace: id("a"), agent: "codex" }), { session: "factory-dev-1" });
+  assert.deepEqual(ran("el-git (detached)"), [["factory", "workspace", "attach", "--workspace", id("a"), "--agent", "codex", "--ui", "tmux", "--client", "rex"]]);
   assert.deepEqual(calls.at(-1), ["open", "-b", "com.superlogical.rex"]);
 });
 

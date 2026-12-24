@@ -15,6 +15,7 @@ var AGENT_WORK_CSS = `
 :root:root [data-el-deck] .el-agent-form .el-deck-field { margin:0; max-width:none; }
 :root:root [data-el-deck] .el-agent-form .el-deck-notice { margin:0; }
 :root:root [data-el-deck] .el-agent-tools .el-deck-notice { background:transparent; }
+:root:root [data-el-deck] .el-agent-tools .el-deck-notice .el-agent-actions { margin-block-start:var(--space-3, .75rem); }
 :root:root [data-el-deck] .el-agent-form .el-deck-strong { font-weight:500; }
 :root:root [data-el-deck] .el-agent-fields { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap:var(--space-3, .75rem); align-items:end; }
 :root:root [data-el-deck] :is(.el-agent-actions, .el-agent-start-row, .el-agent-tools-row) { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2, .5rem) var(--space-3, .75rem); min-width:0; }
@@ -28,7 +29,7 @@ var AGENT_WORK_CSS = `
 :root:root [data-el-deck] .el-deck-fleet .el-deck-table-actions { flex-wrap:wrap; }
 :root:root [data-el-deck] .el-agent-toolbar { overflow-wrap:normal; }
 :root:root [data-el-deck] .el-agent-whose { flex:0 0 13rem; }
-:root:root [data-el-deck] .el-agent-toolbar > .el-deck-field:nth-child(2) { flex:0 1 11rem; }
+:root:root [data-el-deck] .el-agent-toolbar > .el-deck-field:is(:nth-child(2), :nth-child(3)) { flex:0 1 11rem; }
 @container operator (min-width:561px) { :root:root [data-el-deck] .el-deck-fleet .el-deck-table td:last-child:not([colspan]) { width:45%; } }
 :root:root [data-el-deck] .el-agent-reading { min-height:1.5em; margin-block:0 var(--space-3, .75rem); }
 :root:root [data-el-deck] .el-agent-branch { overflow-wrap:anywhere; font-weight:400; }
@@ -16603,6 +16604,7 @@ function createAgentWork(rt) {
 	const folders = new Map(savedFolders.map((folder) => [folder, true]));
 	let sessions = EMPTY;
 	let sessionRead = null;
+	let showUnchecked = false;
 	/** List readings run one after another: each keeps el-git busy for a while. */
 	let queue = Promise.resolve();
 	function changed() {
@@ -16754,6 +16756,12 @@ function createAgentWork(rt) {
 		sessions: () => sessions,
 		/** Whether a folder is in an Enrich Layer repository: undefined until it was checked. */
 		folder: (path) => folders.get(path),
+		/** Whether the person asked to see the sessions whose folders could not be checked. It lasts until Operator closes. */
+		showsUnchecked: () => showUnchecked,
+		setShowUnchecked(next) {
+			showUnchecked = next;
+			changed();
+		},
 		action: (key) => actions.get(key) ?? null,
 		dismiss(key) {
 			if (!actions.get(key)?.busy && actions.delete(key)) changed();
@@ -16768,10 +16776,11 @@ function createAgentWork(rt) {
 			checkout,
 			workspace: row.id
 		}, preview),
-		attach: (checkout, row) => act(`workspace:${row.id}`, "Attaching", {
+		attach: (checkout, row, agent) => act(`workspace:${row.id}`, "Attaching", {
 			op: "attach",
 			checkout,
-			workspace: row.id
+			workspace: row.id,
+			agent
 		}, (value) => ({ message: `Opened in the Rex session ${text(value.session, 80) ?? ""}.` })),
 		async start(checkout, issue) {
 			const result = await act(`start:${checkout}`, "Starting", {
@@ -16793,7 +16802,7 @@ function createAgentWork(rt) {
 			profile,
 			brief
 		}, (value) => ({
-			message: `Opened ${text(value.label, 80) ?? label} with profile ${text(value.profile, 80) ?? "unknown"}. It appears in Fleet once it has started.`,
+			message: `Opened ${text(value.label, 80) ?? label} with profile ${text(value.profile, 80) ?? "unknown"}. ${value.started === true ? "It has started." : "It has not started yet: answer what it asks in its tab."}`,
 			tab: text(value.tab, 64) ?? void 0
 		}))
 	};
@@ -16902,14 +16911,15 @@ function createFleetSessions(rt, ui, work, threads, { Button, TextEntry, LongEnt
 	const { Notice, Time } = ui;
 	const ChoiceList = createChoiceList(ctx);
 	/** The observation's sessions in Enrich Layer repositories, and how many are held back: outside one, or not checked
-	* yet. Checks new folders, and reads the open tabs again, with every observation. */
+	* yet. When the check cannot run, such as without its helper, the person can choose to see the unchecked ones too. Checks new folders, and reads the open tabs again, with every observation. */
 	function useFleetSessions(data) {
 		work.useAgentWork();
 		const loaded = list(data.sessions);
 		useEffect(() => {
 			work.readSessions(loaded.flatMap((session) => session.cwd?.startsWith("/") ? [session.cwd] : []));
 		}, [data.sessions, data.generatedAt]);
-		const shown = loaded.filter((session) => session.cwd && work.folder(session.cwd));
+		const unchecked = work.showsUnchecked() && work.sessions().error !== null;
+		const shown = loaded.filter((session) => session.cwd ? work.folder(session.cwd) ?? unchecked : unchecked);
 		return {
 			shown,
 			held: loaded.length - shown.length
@@ -16957,7 +16967,7 @@ function createFleetSessions(rt, ui, work, threads, { Button, TextEntry, LongEnt
 		}, note)), reading.value && !reading.loading ? h("p", { className: "el-deck-meta" }, "Tabs read ", h(Time, { value: reading.value.observedAt })) : null), reading.error ? h(Notice, {
 			title: held ? `${formatNumber(held)} sessions are not shown: their repositories could not be checked` : "The open tabs could not be read",
 			tone: "danger"
-		}, reading.error) : null, open ? h(StartSession, { onDone: () => setOpen(false) }) : null, started && !started.busy && started.result ? h(Started, {
+		}, reading.error, held || work.showsUnchecked() ? h("div", { className: "el-agent-actions" }, h(Button, { onClick: () => work.setShowUnchecked(!work.showsUnchecked()) }, work.showsUnchecked() ? "Hide unchecked sessions" : "Show them anyway")) : null) : null, open ? h(StartSession, { onDone: () => setOpen(false) }) : null, started && !started.busy && started.result ? h(Started, {
 			message: started.result.message,
 			tab: started.result.tab
 		}) : null);
@@ -19178,6 +19188,7 @@ function createWorkspacesView(rt, ui, work, { Button, TextEntry, Tabs }) {
 		const [everyone, setEveryone] = useState(false);
 		const [query, setQuery] = useState("");
 		const [limit, setLimit] = useState(PAGE);
+		const [agent, setAgent] = useState("claude");
 		const { value, loading, error } = work.workspaces(checkout, everyone);
 		useEffect(() => {
 			const last = work.workspaces(checkout, everyone).value;
@@ -19197,6 +19208,7 @@ function createWorkspacesView(rt, ui, work, { Button, TextEntry, Tabs }) {
 			key: row.id,
 			checkout,
 			row,
+			agent,
 			mine: row.owner !== null && row.owner === you
 		});
 		const partial = value && value.rows.length < value.total;
@@ -19216,6 +19228,17 @@ function createWorkspacesView(rt, ui, work, { Button, TextEntry, Tabs }) {
 				value: name,
 				label: name
 			}))
+		})), h("div", { className: "el-deck-field" }, h("span", null, "Attach with"), h(ChoiceList, {
+			label: "Attach with",
+			value: agent,
+			onValueChange: (next) => setAgent(next === "codex" ? "codex" : "claude"),
+			options: [{
+				value: "claude",
+				label: "Claude"
+			}, {
+				value: "codex",
+				label: "Codex"
+			}]
 		})), h("div", { className: "el-agent-whose" }, h(Tabs, {
 			label: "Whose workspaces",
 			value: everyone ? "everyone" : "yours",
@@ -19269,7 +19292,7 @@ function createWorkspacesView(rt, ui, work, { Button, TextEntry, Tabs }) {
 			}] : []]
 		}) : null, rest.length > limit ? h("div", { className: "el-agent-actions" }, h(Button, { onClick: () => setLimit(limit + PAGE) }, `Show ${formatNumber(Math.min(PAGE, rest.length - limit))} more`)) : null);
 	}
-	function WorkspaceRow({ checkout, row, mine }) {
+	function WorkspaceRow({ checkout, row, agent, mine }) {
 		const action = work.action(`workspace:${row.id}`);
 		const name = row.issue ?? row.branch ?? row.alias;
 		const attachable = ATTACHABLE.includes(row.state ?? "");
@@ -19280,7 +19303,7 @@ function createWorkspacesView(rt, ui, work, { Button, TextEntry, Tabs }) {
 		})), h("td", null, row.updatedAt ? h(Time, { value: row.updatedAt }) : "Not reported"), h("td", null, mine ? h("div", { className: "el-deck-table-actions" }, h(Button, {
 			disabled: action?.busy || !attachable,
 			"aria-label": `Attach to ${name}, ${row.alias}`,
-			onClick: () => void work.attach(checkout, row)
+			onClick: () => void work.attach(checkout, row, agent)
 		}, "Attach"), h(Button, {
 			disabled: action?.busy || !attachable,
 			"aria-label": `Open preview of ${name}, ${row.alias}`,

@@ -34,6 +34,7 @@ const grants = {
       {"id": "workbench-cli", "program": "el-workbench"},
       {"id": "factory-workspace-timeline", "program": "enrichlayer-factory-workspace-timeline"},
       {"id": "tools-mirror-head", "program": "enrichlayer-tools-mirror"},
+      {"id": "agent-work", "program": "enrichlayer-agent-work"},
     ],
   },
   unfurl: { networkOrigins: ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com", "https://buzz-private-preview.verticalint-cloudflare.workers.dev"], publicPages: true, publicImages: true,

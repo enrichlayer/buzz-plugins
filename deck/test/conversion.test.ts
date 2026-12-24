@@ -318,7 +318,7 @@ const EXPORTS = ["TOPIC_GROUPS", "VERSION", "WORKBENCH_PANEL_TARGET", "apply", "
 const PAGE_ICON_SHA256 = "f7f65a43c87cff868adb0d02b61dccc711eb8ac5e1398903cd20678836a134f2";
 // DECK_CSS and the shared component styles scoped to [data-el-deck] (src/standard.json, buzzComponentsRoot), then the
 // Task dashboards, Factory workspaces and Fleet session styles.
-const STYLESHEET_SHA256 = "79b7985cf0bac4f0095bb76a833043e9b0562124670b4431739f86a5b48fb865";
+const STYLESHEET_SHA256 = "c76bcc41b24607fc337ffcd9f750cd8e60bb91b90e02a82f696f46df65a5bc40";
 
 test("plugin.js exports exactly the names it always has, with the same constants", () => {
   assert.deepEqual(Object.keys(deck).sort(), EXPORTS);

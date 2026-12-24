@@ -28,11 +28,12 @@ source last observed it, and whether that is current, stale or unavailable. Use 
   connected to a thread offers Open its thread. If a source cannot be read, the view says which and why. It needs a
   managed Tools version whose dashboard helper can list dashboards, and says so when yours is older.
 - Fleet lists this machine's agent sessions in Enrich Layer repositories; it counts the others without showing them.
+  When that check cannot run, such as without its helper, it says why and offers to show the unchecked ones.
   Go to session shows a session's Rex tab, or the row says it has none. Open thread opens the work thread bound to it
   on this device, where a reply reaches the session. Start session opens a Claude session in a new Rex tab, with the
   name, folder, profile and brief you give.
 - Factory workspaces lists the workspaces el-git reports for a checkout, yours or everyone's. Attach opens the
-  workspace's agent in Rex; Open preview opens its preview once el-git has verified it, or says why there is none and
+  workspace's agent, Claude or Codex, in Rex; Open preview opens its preview once el-git has verified it, or says why there is none and
   offers to start it. A workspace someone else holds is shown with its holder and no controls. Start takes an issue.
   Reading the list takes a minute or two: the last one stays, with the time it was read, until the new one is there.
 - Setup health and the Setup wizard offer Open readiness, which opens EL Hub's readiness page, when EL Hub is there.
