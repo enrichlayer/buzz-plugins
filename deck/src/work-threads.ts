@@ -5,6 +5,7 @@ import type { FocusEvent, FormEvent, ReactElement, ReactNode } from "react";
 import { runDeckProcess } from "./controller";
 import type { FieldChangeEvent } from "./elements";
 import type { DeckPageProps, RelaySession, RouteParams, WorkbenchBinding } from "./host";
+import { createChoiceList } from "./standard/choice-list";
 import type { HostEvent, PageVisit, ReadFilter } from "./standard/host";
 import type { ConversationRequest } from "./navigation";
 import { conversationNavigationTarget } from "./navigation";
@@ -37,6 +38,7 @@ function roomForWorkPanel() {
 /** The work-thread lists, the thread opener and the Workbench page. */
 export function createWorkThreads(rt: DeckRuntime, ui: DeckParts) {
   const { ctx, host, React, h, Embedded } = rt;
+  const ChoiceList = createChoiceList(ctx);
   const { useEffect, useRef, useState, useSyncExternalStore } = React;
   const { Time } = ui;
   function WorkThreadTitle({ session, row, fallback }: { session: RelaySession; row: { channelId: string; threadId: string }; fallback: string }): ReactNode {
@@ -111,8 +113,8 @@ export function createWorkThreads(rt: DeckRuntime, ui: DeckParts) {
       open && writable.length ? h("form", { className: "el-deck-toolbar", onSubmit: (event) => {
         event.preventDefault();
         if (chosenChannel) visit({ channelId: chosenChannel.id });
-      } }, h("select", { "aria-label": "Channel", value: destination, onChange: (event: FieldChangeEvent<HTMLSelectElement>) => setDestination(event.target.value) },
-        h("option", { value: "" }, "Choose a channel"), writable.map((c) => h("option", { key: c.id, value: c.id }, c.name))),
+      } }, h("label", { className: "el-deck-field" }, h("span", null, "Channel"), h(ChoiceList, { label: "Channel", value: destination, onValueChange: setDestination,
+        options: [{ value: "", label: "Choose a channel" }, ...writable.map((c) => ({ value: c.id, label: c.name }))] })),
         h("button", { type: "submit", disabled: !chosenChannel }, chosenChannel ? `Open #${chosenChannel.name}` : "Open channel"),
         chosenChannel ? h("span", { className: "el-deck-meta" }, "Mention your coding agent in the channel to start a work thread.") : null) : null,
       error ? h("p", { role: "alert" }, error) : null);
@@ -240,8 +242,8 @@ export function createWorkThreads(rt: DeckRuntime, ui: DeckParts) {
         h("button", { type: "button", disabled: busy, onClick: () => { setEditing(true); setError(""); } }, "Choose another thread")) :
       h(React.Fragment, null, h("h2", { "data-el-section-title": "" }, "Choose a work thread"),
         h("p", null, "Future opens of this Workbench return to your chosen thread on this device."),
-        h("label", null, "Buzz channel ", h("select", { value: channelId, disabled: busy, onChange: (e: FieldChangeEvent<HTMLSelectElement>) => { setChannel(e.target.value); setError(""); } },
-          h("option", { value: "" }, "Choose a channel"), channels.map(row => h("option", { key: row.id, value: row.id }, row.name)))),
+        h("label", null, "Buzz channel ", h(ChoiceList, { label: "Buzz channel", captioned: true, value: channelId, disabled: busy, onValueChange: (next) => { setChannel(next); setError(""); },
+          options: [{ value: "", label: "Choose a channel" }, ...channels.map(row => ({ value: row.id, label: row.name }))] })),
         !channels.length && h("p", { role: "status" }, directory?.status === "ready" ? "No joined work channels are available." :
           directory?.status === "error" ? "Buzz could not load your channels." : "Loading joined channels…"),
         chosen && (snapshot?.channelId !== channelId ? h("p", { role: "status" }, "Reading recent threads…") :

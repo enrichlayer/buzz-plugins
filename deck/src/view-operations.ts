@@ -7,6 +7,7 @@ import type { DeckParts } from "./parts";
 import { matches, stateLabel } from "./parts";
 import type { DeckRuntime } from "./runtime";
 import type { DispatchSnapshot, DispatchTask, FleetSession, FleetSnapshot, PresenceSession, PresenceSnapshot, WorkbenchSession, WorkbenchSnapshot } from "./types";
+import { createChoiceList } from "./standard/choice-list";
 import { isFiniteNumber, isOneOf, list } from "./standard/json";
 import { formatNumber, number, text, truthy } from "./values";
 import type { Feedback, Operation, RunCli, ViewState } from "./view-types";
@@ -45,6 +46,7 @@ type WorkbenchProps = {
 /** The Operations views, drawn with the runtime's React and the shared parts. */
 export function createOperationsViews(rt: DeckRuntime, ui: DeckParts) {
   const { React, h } = rt;
+  const ChoiceList = createChoiceList(rt.ctx);
   const { Distribution } = rt.charts;
   const { useEffect, useRef, useState } = React;
   const { IssueLink, Status, Notice, Table, Filter, Time, unavailableNotice, emptyListStatus } = ui;
@@ -184,8 +186,8 @@ export function createOperationsViews(rt: DeckRuntime, ui: DeckParts) {
       history.length ? h("details", { open: query.trim() ? true : undefined },
         h("summary", null, `Task history (${formatNumber(history.length)})`),
         h("div", { className: "el-deck-toolbar" },
-          h("label", null, "Outcome ", h("select", { value: outcome, onChange: (event: FieldChangeEvent<HTMLSelectElement>) => { setOutcome(event.target.value); setHistoryLimit(10); } },
-            h("option", { value: "" }, "All outcomes"), [...new Set(history.map((row) => row.status))].sort().map((status) => h("option", { key: status, value: status }, stateLabel(status))))),
+          h("label", null, "Outcome ", h(ChoiceList, { label: "Outcome", captioned: true, value: outcome, onValueChange: (next) => { setOutcome(next); setHistoryLimit(10); },
+            options: [{ value: "", label: "All outcomes" }, ...[...new Set(history.flatMap((row) => row.status ? [row.status] : []))].sort().map((status) => ({ value: status, label: stateLabel(status) }))] })),
           h("span", { className: "el-deck-meta" }, `${Math.min(historyRows.length, historyLimit)} of ${historyRows.length} matching tasks`)),
         h(Table, { label: "Task history", columns: columns.slice(0, -1), className: "el-deck-dispatch el-deck-dispatch-history" }, taskRows(historyRows.slice(0, historyLimit), false, false)),
         historyRows.length > historyLimit ? h("button", { type: "button", onClick: () => setHistoryLimit((n) => n + 10) }, "Show more history") : null) : null);

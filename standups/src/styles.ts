@@ -24,7 +24,7 @@ export const CSS = `
 .el-roster input { width:100%; margin:10px 0; background:var(--neutral-2); color:inherit; border:1px solid var(--border); }
 .el-roster article,.el-columns { display:grid; grid-template-columns:1.4fr 1fr 1fr; gap:8px; padding:8px 0; align-items:center; border-bottom:1px solid var(--border); overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
 .el-columns { font-weight:600; color:var(--neutral-11); }
-.el-alert { border-inline-start:3px solid var(--amber-11,#efc078); padding:5px 10px; margin:6px 0; background:var(--neutral-2); overflow-wrap:anywhere; }
+.el-alert { border:1px solid color-mix(in srgb,var(--amber-11,#efc078) 45%,var(--border)); border-radius:var(--radius-row,.75rem); padding:5px 10px; margin:6px 0; background:var(--neutral-2); overflow-wrap:anywhere; }
 .el-daily-tools { width:100%; justify-content:center; padding:4px 8px 10px; box-sizing:border-box; container-type:inline-size; }
 .el-action { display:flex; gap:10px; align-items:center; text-align:left; min-height:48px!important; height:auto!important; }
 .el-action svg { width:19px; height:19px; flex:none; }
@@ -38,7 +38,6 @@ export const CSS = `
 .el-daily aside { border-top:1px solid var(--border); background:var(--neutral-1); }
 .el-daily section > div + div { margin-top:.9rem; }
 .el-daily .el-caption { display:block; font:600 .75rem/1.5 system-ui; color:var(--neutral-11); margin-bottom:.25rem; }
-.el-daily .el-blocked { padding-left:.75rem; border-left:3px solid var(--amber-11,#efc078); }
 .el-daily .el-blocked .el-caption { color:var(--amber-11,#efc078); }
 .el-daily .el-ticket > a { width:100%; margin:.5rem 0 0; }
 .el-daily .el-ticket > a + a, .el-daily .el-ticket > a + span { display:none; }
@@ -62,7 +61,7 @@ dialog.el-checkin { box-sizing:border-box; position:fixed; inset:0; margin:auto;
 .el-daily a[data-el-standups-issue], .el-daily a:not([data-el-standups-issue]):where(.el-ticket > *) {
   display:grid; gap:.25rem; box-sizing:border-box; width:fit-content; max-width:min(100%,36rem);
   padding:.625rem .875rem; margin-block:.125rem; border:1px solid var(--border);
-  border-inline-start:3px solid var(--accent-8,var(--border)); background:var(--neutral-raised,var(--neutral-2));
+  border-radius:var(--radius-row,.75rem); background:var(--neutral-raised,var(--neutral-2));
   color:var(--neutral-12); text-decoration:none; overflow-wrap:anywhere;
   font:400 .875rem/1.35 var(--font-inter,Inter,system-ui,sans-serif);
 }

@@ -82,6 +82,8 @@ export const CHOICE_CSS = `
 .el-work-details :is(img,video) { display:block; width:100%; max-height:min(48vh,28rem); object-fit:contain; object-position:left center; background:var(--neutral-2); }
 .el-work-details :is(img,video):dir(rtl) { object-position:right center; }
 .el-work-details select { max-width:100%; font:inherit; }
+/* Buzz's own list (standard/choice-list.ts): Buzz's layered styles draw its trigger, not this plugin's button rules. */
+:root:root:root:root:root [data-el-choice] button[role="combobox"][data-buzz-ui] { all:revert-layer !important; }
 .el-evidence-filter { display:none; }
 .el-step-source { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
 @container (max-width:32rem) {
@@ -113,7 +115,7 @@ export const CHOICE_CSS = `
 [data-el-choice] .el-choice-other-field { display:grid; gap:6px; margin-top:12px; font-size:.875rem; font-weight:500; }
 [data-el-choice] .el-choice-other-field textarea { margin-top:0; font-weight:400; }
 [data-el-choice] .el-choice-again { border-color:transparent; background:transparent; color:var(--accent-11); }
-.el-operator-shortcut { display:flex; flex-wrap:wrap; align-items:center; gap:0 14px; padding-inline-start:10px; border-inline-start:3px solid var(--border-focus,var(--accent-9)); }
+.el-operator-shortcut { display:flex; flex-wrap:wrap; align-items:center; gap:0 14px; }
 .el-operator-index { display:grid; gap:2px; min-width:0; }
 .el-operator-index strong { font-size:1rem; font-weight:600; color:var(--neutral-12); }
 .el-operator-index-line { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 12px; overflow-wrap:anywhere; }

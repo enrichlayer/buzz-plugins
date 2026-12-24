@@ -5675,10 +5675,52 @@ function createRuntime(ctx) {
 var readLinear = (rt, query, variables) => linearQuery(rt.queryHost, rt.auth.key, query, variables);
 /** A failure's message field, or the failure itself, as text (for values that may not be Errors). */
 var failureText = (failure) => String(fieldOf(failure, "message") ?? failure);
+// src/standard/choice-list.ts
+function createChoiceList(ctx) {
+	const h = ctx.react.createElement;
+	function hostSelect() {
+		try {
+			const found = fieldOf(ctx.reflect?.get?.("ui"), "Select");
+			return typeof found === "function" ? found : null;
+		} catch {
+			return null;
+		}
+	}
+	return function ChoiceList({ label, value, onValueChange, options, groups = [], disabled = false, captioned = false, style }) {
+		const Select = hostSelect();
+		if (Select) return h(Select, {
+			label,
+			value,
+			onValueChange,
+			disabled,
+			variant: "compact",
+			groups: options.length ? [{
+				label: "",
+				options
+			}, ...groups] : groups
+		});
+		const option = (choice) => h("option", {
+			key: choice.value,
+			value: choice.value,
+			disabled: choice.disabled
+		}, choice.label);
+		return h("select", {
+			"aria-label": captioned ? void 0 : label,
+			value,
+			disabled,
+			style,
+			onChange: (event) => onValueChange(event.currentTarget.value)
+		}, options.map(option), groups.map((group) => h("optgroup", {
+			key: group.label,
+			label: group.label
+		}, group.options.map(option))));
+	};
+}
 // src/agent-panel.ts
 /** Ask agent for a page whose panel workspace (`canPanel`) can hold its tab; reads Buzz's conversation ui now. */
 function createAgentPanel(rt, canPanel) {
 	const { ctx, React, h } = rt;
+	const ChoiceList = createChoiceList(ctx);
 	const { useEffect, useRef, useState } = React;
 	const conversationUi = (() => {
 		try {
@@ -5809,13 +5851,16 @@ function createAgentPanel(rt, canPanel) {
 			type: "button",
 			className: "el-agent-link",
 			onClick: openDm
-		}, "Open in DM") : null, agents.length > 1 ? h("label", { className: "el-agent-picker" }, h("span", { className: "el-visually-hidden" }, "Agent"), h("select", {
+		}, "Open in DM") : null, agents.length > 1 ? h("label", { className: "el-agent-picker" }, h("span", { className: "el-visually-hidden" }, "Agent"), h(ChoiceList, {
+			label: "Agent",
+			captioned: true,
 			value: agent?.pubkey ?? "",
-			onChange: (event) => choose(event.target.value)
-		}, agents.map((item) => h("option", {
-			key: item.pubkey,
-			value: item.pubkey
-		}, item.name || "Agent")))) : null);
+			onValueChange: choose,
+			options: agents.map((item) => ({
+				value: item.pubkey,
+				label: item.name || "Agent"
+			}))
+		})) : null);
 		const label = viewLabel(view);
 		const contextChip = label ? shared ? h("span", {
 			className: "el-agent-chip",
@@ -7436,7 +7481,7 @@ var LINEAR_CSS = `
 a[data-el-linear-preview] {
   display:grid; gap:.25rem; box-sizing:border-box; width:fit-content; max-width:min(100%,36rem);
   padding:.625rem .875rem; margin-block:.125rem; border:1px solid var(--border);
-  border-inline-start:3px solid var(--accent-8,var(--border)); background:var(--neutral-raised,var(--neutral-2));
+  border-radius:var(--radius-row,.75rem); background:var(--neutral-raised,var(--neutral-2));
   color:var(--neutral-12); text-decoration:none; overflow-wrap:anywhere;
   font:400 .875rem/1.35 var(--font-inter,Inter,system-ui,sans-serif);
 }
@@ -7945,6 +7990,7 @@ var KEY_LINK_CSS = `
 /** Closes a `details` menu on Escape and returns focus to its summary, as the card's Move menu does. */
 function closeMenuOnEscape(event) {
 	if (event.key !== "Escape" || !event.currentTarget.open) return;
+	if (!event.currentTarget.contains(event.target)) return;
 	event.preventDefault();
 	event.stopPropagation();
 	event.currentTarget.open = false;
@@ -8887,6 +8933,7 @@ function createForYou(rt, { stateGlyph }, sprint) {
 // src/issue-board.ts
 function createIssueBoard(rt, { State, MenuButton, marked, moreGlyph }) {
 	const { React, h } = rt;
+	const ChoiceList = createChoiceList(rt.ctx);
 	const { useEffect, useRef, useState } = React;
 	/**
 	* Board scroll model: the board fills the height left under the page header, and nothing scrolls
@@ -9001,6 +9048,7 @@ function createIssueBoard(rt, { State, MenuButton, marked, moreGlyph }) {
 		}
 		function startPointer(event, issue) {
 			const element = event.target;
+			if (!event.currentTarget.contains(element)) return;
 			if (event.button !== 0 || gesture.current || moving[issue.id] || element.closest(".el-card-actions")) return;
 			suppressClick.current = false;
 			gesture.current = {
@@ -9141,19 +9189,25 @@ function createIssueBoard(rt, { State, MenuButton, marked, moreGlyph }) {
 					type: "button",
 					disabled: busy || index === cards.length - 1,
 					onClick: () => move(issue, column.name, index + 1)
-				}, "Move down"), h("label", { style: styles.meta }, "Workflow state", h("select", {
-					"aria-label": `Move ${issue.identifier} to workflow state`,
+				}, "Move down"), h("label", { style: styles.meta }, "Workflow state", h(ChoiceList, {
+					label: `Move ${issue.identifier} to workflow state`,
 					value: issue.state.id,
 					disabled: busy || !states.length,
 					style: boardSelectStyle,
-					onChange: (event) => {
-						const state = states.find((item) => item.id === event.target.value);
-						if (state) move(issue, state.name, 0);
-					}
-				}, states.map((state) => h("option", {
-					key: state.id,
-					value: state.id
-				}, state.name)))))), busy && h("span", {
+					onValueChange: (next) => {
+						const state = states.find((item) => item.id === next);
+						if (!state) return;
+						moveFocus.current = {
+							id: issue.id,
+							selector: "summary"
+						};
+						move(issue, state.name, 0);
+					},
+					options: states.map((state) => ({
+						value: state.id,
+						label: state.name
+					}))
+				})))), busy && h("span", {
 					role: "status",
 					style: styles.meta
 				}, "Saving to Linear…"), moveErrors[issue.id] && h("span", {

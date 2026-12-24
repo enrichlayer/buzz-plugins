@@ -7,6 +7,7 @@ import { deliver } from "./delivery";
 import { createMentionField } from "./mention-field";
 import { cardMentions, mentionsToText, textToMentions, type Mentionable } from "./mentions";
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
+import { createChoiceList } from "./standard/choice-list";
 import { linearMessageReferences } from "./standard/linear-links";
 import { linearIssueUrl, shortenLinks, teamKeysFrom } from "./short-links";
 import { createOwnPosts, myStatusSummary, readLatestOwn } from "./own-posts";
@@ -31,6 +32,7 @@ export function apply(ctx: HostContext) {
   announceVersion();
   const React = ctx.react;
   const {createElement:h,useEffect,useState,useRef} = React;
+  const ChoiceList = createChoiceList(ctx);
   const conversation = ctx.conversation;
   const sheet = document.createElement("style");
   sheet.textContent = FROM_LINEAR_CSS + CSS + BUZZ_COMPONENT_CSS + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS + REMINDERS_AND_STATUS_CSS + LINK_MARK_CSS;
@@ -358,13 +360,12 @@ export function apply(ctx: HostContext) {
     const [checked,setChecked] = useState(false);
     const [, refresh] = useState(0);
     const picker = h("label", {className:"el-channel-picker","data-el-standups":"","data-el-plugin":"standups"}, "Standups channel",
-      h("select", {value:dailyId || "", onChange:(e: ChangeEvent<HTMLSelectElement>) => {
-        choices.set(session, e.target.value);
-        if (scope) writeStored(storageKey(scope), e.target.value);
+      h(ChoiceList, {label:"Standups channel", captioned:true, value:dailyId || "", onValueChange:(next) => {
+        choices.set(session, next);
+        if (scope) writeStored(storageKey(scope), next);
         refresh(n=>n+1);
         notify();
-      }}, h("option",{value:"",disabled:true},"Choose a channel"),
-      joined(session).map(c=>h("option",{key:c.id,value:c.id},c.name))));
+      }, options:[{value:"",label:"Choose a channel",disabled:true}, ...joined(session).map(c=>({value:c.id,label:c.name}))]}));
     if (!channel) return picker;
     // channel.id below is dailyId, which TypeScript does not see as defined once channel is.
     return h("div", {style:{display:"flex",flexDirection:"column",height:"100%",minHeight:0}},

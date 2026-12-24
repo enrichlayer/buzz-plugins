@@ -4,6 +4,7 @@ import type { TestContext } from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
 import type { ComponentType, ReactElement, ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { graphqlRequest, host, present } from "./helpers.ts";
 import type { Variables } from "./helpers.ts";
@@ -425,7 +426,7 @@ function choose(select: HTMLSelectElement, value: string) {
 // The stored board choices: JSON, read for the fields the tests check.
 const savedPrefs = () => JSON.parse(present(localStorage.getItem("enrichlayer.linear.board-prefs.v1"))) as Readonly<{ team: unknown; hidden: Readonly<Record<string, readonly string[]>> }>;
 
-function pageHarness(t: TestContext, api: Readonly<{ request(input: { body: string }): Promise<Response> }>) {
+function pageHarness(t: TestContext, api: Readonly<{ request(input: { body: string }): Promise<Response> }>, ui?: object) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   localStorage.setItem("enrichlayer.linear.api-key.v1", "lin_api_test");
@@ -437,7 +438,8 @@ function pageHarness(t: TestContext, api: Readonly<{ request(input: { body: stri
   });
   async function open() {
     let page: Drawn | undefined;
-    apply(host({ react: React, pages: { register: (value: Drawn) => { page = value; } }, panels: { register() {} }, host: { request: api.request } }));
+    apply(host({ react: React, pages: { register: (value: Drawn) => { page = value; } }, panels: { register() {} }, host: { request: api.request },
+      ...ui ? { reflect: { get: (name: string) => name === "ui" ? ui : undefined } } : {} }));
     await React.act(async () => root.render(React.createElement(present(page).component, {})));
   }
   async function reopen() {
@@ -567,6 +569,60 @@ test("Team board: the switch reads one team's issues, keeps its own hidden lanes
   assert.deepEqual(lanes(), ["Todo"]);
   assert.equal(present(viewButton()).getAttribute("aria-label"), "View options, 1 hidden lane");
   assert.equal(savedPrefs().team, null);
+});
+
+test("Board: a card moves through Buzz's Select where the host has it, and Escape in its popup leaves the menu open", async (t) => {
+  const api = linearApi();
+  type Drawn = { label: string; value: string; variant: string; disabled: boolean; onValueChange(value: string): void; groups: { label: string; options: { value: string; label: string }[] }[] };
+  const drawn = new Map<string, Drawn>();
+  // As Buzz draws it: a trigger where the list stands, and the popup in a portal on the body.
+  function Select(props: Drawn) {
+    drawn.set(props.label, props);
+    return React.createElement(React.Fragment, null, React.createElement("button", { type: "button", "aria-label": props.label }),
+      createPortal(React.createElement("div", { "data-popup": props.label, tabIndex: -1 }), document.body));
+  }
+  const { open } = pageHarness(t, api, { Select });
+  await open();
+  await React.act(async () => present(buttonNamed("Board")).click());
+  await settle(() => lanes().length > 0, "my board");
+  // The stand-in API moves the Growth team's cards.
+  await React.act(async () => present(buttonNamed("Growth · GRO", present(document.querySelector(".el-scope")))).click());
+  await settle(() => document.querySelector('[data-linear-card="id-3"]'), "team board");
+  const name = present(document.querySelector('[data-linear-card="id-3"] .el-move-menu label button')?.getAttribute("aria-label"));
+  const list = present(drawn.get(name));
+  assert.equal(document.querySelector(".el-card-actions select"), null, "no native select beside Buzz's");
+  assert.equal(list.variant, "compact");
+  assert.equal(list.groups.length, 1);
+  assert.ok(list.groups[0].options.some((option) => option.value === list.value), "the card's own state is among the choices");
+
+  const menu = present(present(document.querySelector(`button[aria-label="${name}"]`)).closest("details"));
+  menu.open = true;
+  const escape = () => new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  await React.act(async () => { present(document.querySelector(`[data-popup="${name}"]`)).dispatchEvent(escape()); });
+  assert.equal(menu.open, true, "Escape in the popup closes the popup alone");
+  await React.act(async () => { present(menu.querySelector("button")).dispatchEvent(escape()); });
+  assert.equal(menu.open, false, "Escape in the menu closes the menu");
+
+  // A press in the popup that slips past the drag threshold is not a drag of the card.
+  const popup = present(document.querySelector<HTMLElement>(`[data-popup="${name}"]`));
+  const board = present(document.querySelector('[aria-label="Linear kanban board"]'));
+  const lane = present(document.querySelector('[data-linear-state="In Progress"]'));
+  const hit = document.elementFromPoint;
+  document.elementFromPoint = () => lane;
+  const point = (type: string, clientX: number) => new window.MouseEvent(type, { bubbles: true, button: 0, clientX, clientY: 5 });
+  await React.act(async () => { popup.dispatchEvent(point("pointerdown", 5)); });
+  await React.act(async () => { board.dispatchEvent(point("pointermove", 60)); });
+  await React.act(async () => { board.dispatchEvent(point("pointerup", 60)); });
+  document.elementFromPoint = hit;
+  assert.equal(api.requests.some((request) => request.name === "MoveBoardCard"), false, "a press in the popup moves no card");
+
+  const next = present(list.groups[0].options.find((option) => option.value === "g-doing"));
+  popup.focus();
+  await React.act(async () => list.onValueChange(next.value));
+  await settle(() => api.requests.some((request) => request.name === "MoveBoardCard"), "move request");
+  await settle(() => document.querySelector('[data-linear-state="In Progress"] [data-linear-card="id-3"]'), "card in its new lane");
+  assert.equal(document.activeElement?.getAttribute("aria-label"), name.replace(" to workflow state", ""), "focus returns to the card's Move button");
+  assert.equal(present(present(api.requests.find((request) => request.name === "MoveBoardCard")).variables.input).stateId, next.value);
 });
 
 test("Toolbar: the View menu holds Include closed and the drag help, and × clears a search", async (t) => {

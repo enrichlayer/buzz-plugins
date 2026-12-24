@@ -121,7 +121,7 @@ export const LINEAR_CSS = `
 a[data-el-linear-preview] {
   display:grid; gap:.25rem; box-sizing:border-box; width:fit-content; max-width:min(100%,36rem);
   padding:.625rem .875rem; margin-block:.125rem; border:1px solid var(--border);
-  border-inline-start:3px solid var(--accent-8,var(--border)); background:var(--neutral-raised,var(--neutral-2));
+  border-radius:var(--radius-row,.75rem); background:var(--neutral-raised,var(--neutral-2));
   color:var(--neutral-12); text-decoration:none; overflow-wrap:anywhere;
   font:400 .875rem/1.35 var(--font-inter,Inter,system-ui,sans-serif);
 }

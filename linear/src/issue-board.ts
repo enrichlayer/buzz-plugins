@@ -1,12 +1,13 @@
 // The board: a lane per workflow state with its cards, drag and drop or the card's Move menu to reorder or change
 // state, lane menus to hide a lane, Jump to lane, and a search's "More from Linear" lane.
-import type { DetailsHTMLAttributes, PointerEvent as ReactPointerEvent, ReactNode, SelectHTMLAttributes } from "react";
+import type { DetailsHTMLAttributes, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { boardColumns } from "./board";
 import { addToGroup } from "./collections";
 import type { Controls, SearchMore } from "./controls";
 import { closeMenuOnEscape, moreStatusText } from "./controls";
 import type { LinearRuntime } from "./runtime";
 import { arrivedRecently } from "./saved-sync";
+import { createChoiceList } from "./standard/choice-list";
 import { boardSelectStyle, styles } from "./styles";
 import type { Issue, Team, WorkflowState } from "./types";
 
@@ -31,6 +32,7 @@ type IssueBoardProps = {
 
 export function createIssueBoard(rt: LinearRuntime, { State, MenuButton, marked, moreGlyph }: Controls) {
   const { React, h } = rt;
+  const ChoiceList = createChoiceList(rt.ctx);
   const { useEffect, useRef, useState } = React;
 
   /**
@@ -161,6 +163,8 @@ export function createIssueBoard(rt: LinearRuntime, { State, MenuButton, marked,
     function startPointer(event: ReactPointerEvent<HTMLElement>, issue: Issue) {
       // A pointer event on a card targets an element in it (the DOM types any event's target as EventTarget).
       const element = event.target as Element;
+      // Buzz's list opens in a portal: React brings its presses here, but they are not on the card.
+      if (!event.currentTarget.contains(element)) return;
       if (event.button !== 0 || gesture.current || moving[issue.id] || element.closest(".el-card-actions")) return;
       suppressClick.current = false;
       // No capture yet: a press that does not move stays a click, and wheel scrolling is untouched. clientX and
@@ -260,12 +264,15 @@ export function createIssueBoard(rt: LinearRuntime, { State, MenuButton, marked,
                 h("div", { className: "el-move-menu" },
                   h("button", { type: "button", disabled: busy || index === 0, onClick: () => move(issue, column.name, index - 1) }, "Move up"),
                   h("button", { type: "button", disabled: busy || index === cards.length - 1, onClick: () => move(issue, column.name, index + 1) }, "Move down"),
-                  h("label", { style: styles.meta }, "Workflow state", h<SelectHTMLAttributes<HTMLSelectElement>, HTMLSelectElement>("select", { "aria-label": `Move ${issue.identifier} to workflow state`, value: issue.state.id,
+                  h("label", { style: styles.meta }, "Workflow state", h(ChoiceList, { label: `Move ${issue.identifier} to workflow state`, value: issue.state.id,
                     disabled: busy || !states.length, style: boardSelectStyle,
-                    onChange: (event) => {
-                      const state = states.find((item) => item.id === event.target.value);
-                      if (state) move(issue, state.name, 0);
-                    } }, states.map((state) => h("option", { key: state.id, value: state.id }, state.name)))))),
+                    onValueChange: (next) => {
+                      const state = states.find((item) => item.id === next);
+                      if (!state) return;
+                      // Focus is in the list's popup, not on the card, when a choice is made: say where it returns.
+                      moveFocus.current = { id: issue.id, selector: "summary" };
+                      move(issue, state.name, 0);
+                    }, options: states.map((state) => ({ value: state.id, label: state.name })) })))),
               busy && h("span", { role: "status", style: styles.meta }, "Saving to Linear…"),
               moveErrors[issue.id] && h("span", { role: "alert", style: styles.meta }, moveErrors[issue.id]));
           }),

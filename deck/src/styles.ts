@@ -199,7 +199,7 @@ export const DECK_CSS = `
 :root:root [data-el-deck] .el-deck-table tbody tr:hover { background:var(--neutral-3); }
 :root:root [data-el-deck] .el-deck-table .el-deck-group-label { padding-block:12px 6px; color:var(--neutral-11); font-weight:600; }
 :root:root [data-el-deck] .el-deck-table .el-deck-table-actions { display:flex; gap:4px 6px; margin:0; }
-:root:root [data-el-deck] .el-deck-table .el-deck-decision-detail { padding:14px 16px; background:var(--accent-3); border-inline-start:3px solid var(--accent-7); }
+:root:root [data-el-deck] .el-deck-table .el-deck-decision-detail { padding:14px 16px; background:var(--accent-3); }
 :root:root [data-el-deck] .el-deck-update-label { display:none; }
 :root:root [data-el-deck] .el-deck-decision-detail p { max-inline-size:72ch; }
 :root:root [data-el-deck] .el-deck-decision-detail .el-deck-table-actions { flex-wrap:wrap; margin-top:10px; }
@@ -251,6 +251,8 @@ export const DECK_CSS = `
 :root:root [data-el-deck] .el-deck-content > section, :root:root [data-el-deck] .el-deck-section { margin:22px 0; }
 :root:root [data-el-deck] .el-deck-field { display:grid; gap:4px; margin:8px 0; min-width:0; max-width:52rem; }
 :root:root [data-el-deck] .el-deck-field > span { font-size:.8125rem; font-weight:500; }
+/* Buzz's own list (standard/choice-list.ts): Buzz's layered styles draw its trigger, not this plugin's button rules. */
+:root:root:root:root:root [data-el-deck] button[role="combobox"][data-buzz-ui] { all:revert-layer !important; }
 :root:root [data-el-deck] :is(input,textarea,select) { min-width:0; width:min(100%,28rem); background:var(--neutral-1); color:var(--neutral-12); border:1px solid var(--border); padding:7px 10px; caret-color:var(--accent-9); font:inherit; }
 :root:root [data-el-deck] :is(input,textarea)::placeholder { color:var(--neutral-11); opacity:1; }
 :root:root [data-el-deck] textarea { display:block; width:100%; max-width:52rem; resize:vertical; }
@@ -357,7 +359,7 @@ export const DECK_CSS = `
   :root:root [data-el-deck] .el-deck-gates td:first-child { grid-column:1 / -1; }
   :root:root [data-el-deck] .el-deck-gates td:last-child:not([colspan]) { grid-column:1 / -1; }
   :root:root [data-el-deck] .el-deck-gates tr:has(.el-deck-decision-detail) { display:block; padding:0; }
-  :root:root [data-el-deck] .el-deck-gates .el-deck-table td.el-deck-decision-detail { display:block; padding:12px; border-inline-start:3px solid var(--accent-7); }
+  :root:root [data-el-deck] .el-deck-gates .el-deck-table td.el-deck-decision-detail { display:block; padding:12px; }
   :root:root [data-el-deck] .el-deck-gates .el-deck-update-label { display:inline; color:var(--neutral-11); }
   :root:root [data-el-deck] .el-deck-session-list thead { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); }
   :root:root [data-el-deck] .el-deck-session-list :is(table,tbody) { display:block; }
@@ -403,13 +405,13 @@ export const DECK_CSS = `
 :root:root [data-el-deck] .el-operator-utilities { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); align-items:start; gap:1rem; }
 :root:root [data-el-deck] .el-operator-utilities .el-deck-utility { margin:0; padding:1rem; border:1px solid var(--border); }
 :root:root [data-el-deck] .el-operator-utilities .el-deck-utility > p { line-height:1.5; }
-:root:root [data-el-deck] .el-operator-notification, :root:root [data-el-deck] .el-operator-revision { border-inline-start:2px solid var(--accent-8); padding-inline-start:1rem; }
+:root:root [data-el-deck] .el-operator-notification, :root:root [data-el-deck] .el-operator-revision { padding:var(--space-3,.75rem) var(--space-4,1rem); border-radius:var(--radius-row,.75rem); background:var(--surface-inset,#f5f5f6); }
 :root:root [data-el-deck] .el-operator-notification article { padding:.5rem 0 .875rem; }
 :root:root [data-el-deck] .el-operator-notification p { max-width:65ch; }
 :root:root [data-el-deck] .el-operator-revision .el-deck-metric { flex-direction:column; align-items:flex-start; gap:.2rem; }
 :root:root [data-el-deck] .el-operator-revision .el-deck-metric code { font-size:1.375rem; line-height:1.75rem; overflow-wrap:anywhere; }
 :root:root [data-el-deck] .el-operator-revision details code { overflow-wrap:anywhere; }
-:root:root [data-el-deck] .el-operator-review-head { padding:.875rem 1rem; background:var(--neutral-2); border-inline-start:2px solid var(--accent-8); }
+:root:root [data-el-deck] .el-operator-review-head { padding:.875rem 1rem; background:var(--neutral-2); border-radius:var(--radius-row,.75rem); }
 :root:root [data-el-deck] .el-operator-upload { align-items:center; }
 :root:root [data-el-deck] .el-operator-upload progress { max-width:20rem; height:.5rem; }
 :root:root [data-el-deck] [data-operator-view="catalog"] .el-deck-catalog-results { padding-inline-end:.75rem; border-inline-end:1px solid var(--border); }

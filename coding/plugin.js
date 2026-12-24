@@ -3164,6 +3164,47 @@ function createPlanViews({ ctx, React, h, useConnection, useThreadRead }, { Choi
 		ThreadPlan
 	};
 }
+// src/standard/choice-list.ts
+function createChoiceList(ctx) {
+	const h = ctx.react.createElement;
+	function hostSelect() {
+		try {
+			const found = fieldOf(ctx.reflect?.get?.("ui"), "Select");
+			return typeof found === "function" ? found : null;
+		} catch {
+			return null;
+		}
+	}
+	return function ChoiceList({ label, value, onValueChange, options, groups = [], disabled = false, captioned = false, style }) {
+		const Select = hostSelect();
+		if (Select) return h(Select, {
+			label,
+			value,
+			onValueChange,
+			disabled,
+			variant: "compact",
+			groups: options.length ? [{
+				label: "",
+				options
+			}, ...groups] : groups
+		});
+		const option = (choice) => h("option", {
+			key: choice.value,
+			value: choice.value,
+			disabled: choice.disabled
+		}, choice.label);
+		return h("select", {
+			"aria-label": captioned ? void 0 : label,
+			value,
+			disabled,
+			style,
+			onChange: (event) => onValueChange(event.currentTarget.value)
+		}, options.map(option), groups.map((group) => h("optgroup", {
+			key: group.label,
+			label: group.label
+		}, group.options.map(option))));
+	};
+}
 // src/evidence-views.ts
 /** The key of a capture's draft: its thread and the capture. */
 function captureKey(channelId, root, itemKey) {
@@ -3174,6 +3215,7 @@ function captureKey(channelId, root, itemKey) {
 	]);
 }
 function createEvidenceViews({ ctx, React, h, useConnection, useThreadRead }) {
+	const ChoiceList = createChoiceList(ctx);
 	/** A Retry button that reads a thread again. */
 	function retryButton(reader) {
 		return h("button", {
@@ -3501,16 +3543,23 @@ function createEvidenceViews({ ctx, React, h, useConnection, useThreadRead }) {
 				item: !next || active?.categories.includes(next) ? active : files.find((entry) => entry.categories.includes(next))
 			});
 		}
-		return h(React.Fragment, null, title && h("h2", { className: "el-work-thread-name" }, title), categories.some((value) => value !== "Other evidence") && h(React.Fragment, null, h("label", { className: "el-evidence-filter" }, "Filter evidence", h("select", {
+		return h(React.Fragment, null, title && h("h2", { className: "el-work-thread-name" }, title), categories.some((value) => value !== "Other evidence") && h(React.Fragment, null, h("label", { className: "el-evidence-filter" }, "Filter evidence", h(ChoiceList, {
+			label: "Filter evidence",
+			captioned: true,
 			value: category ?? "",
-			onChange: (e) => chooseCategory(e.currentTarget.value || null)
-		}, h("option", { value: "" }, "All evidence"), categoryGroups.filter(([, values]) => values.length).map(([label, values]) => h("optgroup", {
-			key: label,
-			label
-		}, values.map((name) => h("option", {
-			key: name,
-			value: name
-		}, name)))))), h("div", {
+			onValueChange: (next) => chooseCategory(next || null),
+			options: [{
+				value: "",
+				label: "All evidence"
+			}],
+			groups: categoryGroups.filter(([, values]) => values.length).map(([label, values]) => ({
+				label,
+				options: values.map((name) => ({
+					value: name,
+					label: name
+				}))
+			}))
+		})), h("div", {
 			className: "el-evidence-categories",
 			role: "group",
 			"aria-label": "Evidence category"
@@ -3522,16 +3571,19 @@ function createEvidenceViews({ ctx, React, h, useConnection, useThreadRead }) {
 		}, value ?? "All evidence")))), loading && h("small", { role: "status" }, "Reading capture metadata…"), failed.length > 0 && h("p", { role: "status" }, "Could not read capture metadata. ", h("button", {
 			type: "button",
 			onClick: retryMetadata
-		}, "Retry metadata")), visible.length > 1 && h("label", { className: "el-evidence-picker" }, "Evidence item", h("select", {
+		}, "Retry metadata")), visible.length > 1 && h("label", { className: "el-evidence-picker" }, "Evidence item", h(ChoiceList, {
+			label: "Evidence item",
+			captioned: true,
 			value: active.key,
-			onChange: (e) => select({
+			onValueChange: (next) => select({
 				filter: category,
-				item: visible.find((file) => file.key === e.currentTarget.value)
-			})
-		}, visible.map((file, i) => h("option", {
-			key: file.key,
-			value: file.key
-		}, i + 1 + ". " + pickerLabels[i])))), active && h(EvidencePreview, {
+				item: visible.find((file) => file.key === next)
+			}),
+			options: visible.map((file, i) => ({
+				value: file.key,
+				label: i + 1 + ". " + pickerLabels[i]
+			}))
+		})), active && h(EvidencePreview, {
 			key: active.key,
 			session,
 			channelId,
@@ -6300,6 +6352,8 @@ var STYLESHEETS = [
 .el-work-details :is(img,video) { display:block; width:100%; max-height:min(48vh,28rem); object-fit:contain; object-position:left center; background:var(--neutral-2); }
 .el-work-details :is(img,video):dir(rtl) { object-position:right center; }
 .el-work-details select { max-width:100%; font:inherit; }
+/* Buzz's own list (standard/choice-list.ts): Buzz's layered styles draw its trigger, not this plugin's button rules. */
+:root:root:root:root:root [data-el-choice] button[role="combobox"][data-buzz-ui] { all:revert-layer !important; }
 .el-evidence-filter { display:none; }
 .el-step-source { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
 @container (max-width:32rem) {
@@ -6331,7 +6385,7 @@ var STYLESHEETS = [
 [data-el-choice] .el-choice-other-field { display:grid; gap:6px; margin-top:12px; font-size:.875rem; font-weight:500; }
 [data-el-choice] .el-choice-other-field textarea { margin-top:0; font-weight:400; }
 [data-el-choice] .el-choice-again { border-color:transparent; background:transparent; color:var(--accent-11); }
-.el-operator-shortcut { display:flex; flex-wrap:wrap; align-items:center; gap:0 14px; padding-inline-start:10px; border-inline-start:3px solid var(--border-focus,var(--accent-9)); }
+.el-operator-shortcut { display:flex; flex-wrap:wrap; align-items:center; gap:0 14px; }
 .el-operator-index { display:grid; gap:2px; min-width:0; }
 .el-operator-index strong { font-size:1rem; font-weight:600; color:var(--neutral-12); }
 .el-operator-index-line { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 12px; overflow-wrap:anywhere; }

@@ -1,12 +1,13 @@
 // The Diagnostics views: Factory durability, Agent graph, Convergence, Sync (the Tools mirror head) and Notifications.
 import type { ReactElement } from "react";
-import type { FieldChangeEvent, FieldInputEvent, TableColumn } from "./elements";
+import type { FieldInputEvent, TableColumn } from "./elements";
 import type { DeckMarkdown } from "./markdown";
 import type { DeckParts } from "./parts";
 import { distributionByState, matches, showsRetained } from "./parts";
 import type { DeckRuntime } from "./runtime";
 import { parseTime } from "./time";
 import type { AgentEdge, AgentGraphSnapshot, AgentNode, ConvergenceSnapshot, FactoryDurabilityDay, FactoryDurabilitySnapshot, NotificationsSnapshot, Observation, SyncSnapshot, TimingSample } from "./types";
+import { createChoiceList } from "./standard/choice-list";
 import { isFiniteNumber, isOneOf, list } from "./standard/json";
 import { diagnosticSummary, formatNumber, number, text, truthy } from "./values";
 import type { ChooseTopic, Feedback, Operation, RunCli, ViewState } from "./view-types";
@@ -31,6 +32,7 @@ export function convergenceCoverage(data: ConvergenceCoverage | null | undefined
 /** The Diagnostics views, drawn with the runtime's React, the shared parts and Markdown. */
 export function createDiagnosticsViews(rt: DeckRuntime, ui: DeckParts, markdown: DeckMarkdown) {
   const { React, h } = rt;
+  const ChoiceList = createChoiceList(rt.ctx);
   const { Distribution, DailyBars } = rt.charts;
   const { useState } = React;
   const { IssueLink, Status, Notice, Table, Filter, Time, unavailableNotice } = ui;
@@ -93,8 +95,8 @@ export function createDiagnosticsViews(rt: DeckRuntime, ui: DeckParts, markdown:
       selected ? h("section", { className: "el-deck-section", "aria-label": "Daily measurements" },
         h("h2", { "data-el-section-title": "" }, "Daily measurements"),
         h("label", { className: "el-deck-filter" }, "Day (UTC)",
-          h("select", { value: selected.date ?? "", onChange: (event: FieldChangeEvent<HTMLSelectElement>) => setSelectedDate(event.target.value) },
-            days.map((day, index) => h("option", { key: day.date ?? index, value: day.date ?? "" }, text(day.date, 30) ?? "Unreported date")))),
+          h(ChoiceList, { label: "Day (UTC)", captioned: true, value: selected.date ?? "", onValueChange: setSelectedDate,
+            options: days.map((day) => ({ value: day.date ?? "", label: text(day.date, 30) ?? "Unreported date" })) })),
         h("dl", { className: "el-deck-facts" }, metrics.map(([label, value]) =>
           h(React.Fragment, { key: label }, h("dt", null, label), h("dd", null, value(selected))))),
         h("details", null, h("summary", null, "Compare days"),
@@ -159,8 +161,8 @@ export function createDiagnosticsViews(rt: DeckRuntime, ui: DeckParts, markdown:
       children.length > 0 && h("figure", { "aria-label": "Agent relationships", className: "el-operator-chart el-agent-family" },
         h("figcaption", { "data-el-section-title": "" }, "Agent relationships"),
         h("div", { className: "el-agent-family-body" },
-          h("select", { "aria-label": "Parent agent", value: parent, onChange: (event: FieldChangeEvent<HTMLSelectElement>) => pickParent(event.target.value) },
-            parents.map(id => h("option", { key: id, value: id }, entityLabel(nodeById.get(id), id)))),
+          h("label", { className: "el-deck-field" }, h("span", null, "Parent agent"), h(ChoiceList, { label: "Parent agent", value: parent, onValueChange: pickParent,
+            options: parents.map(id => ({ value: id, label: entityLabel(nodeById.get(id), id) })) })),
           h("div", null, h("p", { className: "el-deck-meta" }, "Spawned agents"),
             h("ul", null, (showAllChildren ? children : children.slice(0, 5)).map((edge, index) => h("li", { key: index },
               h("span", { "aria-hidden": true }, "→"),

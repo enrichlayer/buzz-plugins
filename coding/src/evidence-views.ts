@@ -21,6 +21,7 @@ import { workMessageLink, type MessageLink } from "./message-links";
 import { threadTitle } from "./plan-views";
 import { readConfirmed, waitForOutboxDelivery } from "./questions-buzz";
 import type { CodingRuntime } from "./runtime";
+import { createChoiceList } from "./standard/choice-list";
 import { messageOf, thrownField } from "./standard/errors";
 import type { HostPanelContext } from "./standard/host";
 import { fieldOf, isOneOf } from "./standard/json";
@@ -43,6 +44,7 @@ function captureKey(channelId: string, root: string, itemKey: string): string {
 }
 
 export function createEvidenceViews({ ctx, React, h, useConnection, useThreadRead }: CodingRuntime) {
+  const ChoiceList = createChoiceList(ctx);
   /** A Retry button that reads a thread again. */
   function retryButton(reader: RefObject<ThreadReader | null>) {
     return h("button", { type: "button", onClick: () => void reader.current?.refresh().catch(() => {}) }, "Retry");
@@ -287,19 +289,18 @@ export function createEvidenceViews({ ctx, React, h, useConnection, useThreadRea
       title && h("h2", { className: "el-work-thread-name" }, title),
       categories.some((value) => value !== "Other evidence") && h(React.Fragment, null,
       h("label", { className: "el-evidence-filter" }, "Filter evidence",
-        h("select", { value: category ?? "", onChange: (e: FormEvent<HTMLSelectElement>) => chooseCategory(e.currentTarget.value || null) },
-          h("option", { value: "" }, "All evidence"),
-          categoryGroups.filter(([, values]) => values.length).map(([label, values]) =>
-            h("optgroup", { key: label, label }, values.map((name) => h("option", { key: name, value: name }, name)))))),
+        h(ChoiceList, { label: "Filter evidence", captioned: true, value: category ?? "", onValueChange: (next) => chooseCategory(next || null),
+          options: [{ value: "", label: "All evidence" }],
+          groups: categoryGroups.filter(([, values]) => values.length).map(([label, values]) => ({ label, options: values.map((name) => ({ value: name, label: name })) })) })),
       h("div", { className: "el-evidence-categories", role: "group", "aria-label": "Evidence category" },
         [null, ...categories].map((value) => h("button", { key: value ?? "all", type: "button", "aria-pressed": category === value,
           onClick: () => chooseCategory(value) }, value ?? "All evidence")))),
       loading && h("small", { role: "status" }, "Reading capture metadata…"),
       failed.length > 0 && h("p", { role: "status" }, "Could not read capture metadata. ",
         h("button", { type: "button", onClick: retryMetadata }, "Retry metadata")),
-      visible.length > 1 && h("label", { className: "el-evidence-picker" }, "Evidence item", h("select", { value: active.key,
-        onChange: (e: FormEvent<HTMLSelectElement>) => select({ filter: category, item: visible.find((file) => file.key === e.currentTarget.value) }) },
-        visible.map((file, i) => h("option", { key: file.key, value: file.key }, (i + 1) + ". " + pickerLabels[i])))),
+      visible.length > 1 && h("label", { className: "el-evidence-picker" }, "Evidence item", h(ChoiceList, { label: "Evidence item", captioned: true, value: active.key,
+        onValueChange: (next) => select({ filter: category, item: visible.find((file) => file.key === next) }),
+        options: visible.map((file, i) => ({ value: file.key, label: (i + 1) + ". " + pickerLabels[i] })) })),
       active && h(EvidencePreview, { key: active.key, session, channelId, root, item: active, openMedia, messageLink, documents, description,
         snapshot: active.messageId === item?.messageId ? exact.snapshot : null, reader: exact.reader }),
       snapshot?.status === "error" ? h("p", { role: "status" }, "Could not load this thread’s evidence. ", retryButton(reader))

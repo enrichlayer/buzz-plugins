@@ -1,7 +1,7 @@
 // Ask agent: a chat with the person's own local agent in a Linear thread of their DM, as a tab beside issue tabs.
 // Every Buzz API here is feature-detected; without the embedded thread the button opens the DM instead.
 import type { RelaySnapshot } from "@buzz/author";
-import type { Dispatch, ReactElement, ReactNode, SelectHTMLAttributes, SetStateAction, TextareaHTMLAttributes } from "react";
+import type { Dispatch, ReactElement, ReactNode, SetStateAction, TextareaHTMLAttributes } from "react";
 import type { AgentPrefs, AgentThread, LocalAgent, PageView } from "./agent-prefs";
 import { AGENT_TAB, directMessageWith, localAgents, readAgentBeta, readAgentConfirm, readAgentPrefs, viewLabel, writeAgentBeta, writeAgentConfirm, writeAgentPrefs } from "./agent-prefs";
 import type { ChannelList } from "./issue-work";
@@ -9,6 +9,7 @@ import { readyChannelList } from "./issue-work";
 import { agentBetaPerson, agentsSnapshot, navigationScope, readyScope, readySession } from "./relay";
 import type { LinearRuntime } from "./runtime";
 import { failureText } from "./runtime";
+import { createChoiceList } from "./standard/choice-list";
 import { fieldOf } from "./standard/json";
 
 /** The Ask agent tab's props: the agents, the chosen one, the relay, what the page shows and whether it is shared, and the
@@ -28,6 +29,7 @@ type AgentPanelProps = {
 /** Ask agent for a page whose panel workspace (`canPanel`) can hold its tab; reads Buzz's conversation ui now. */
 export function createAgentPanel(rt: LinearRuntime, canPanel: boolean) {
   const { ctx, React, h } = rt;
+  const ChoiceList = createChoiceList(ctx);
   const { useEffect, useRef, useState } = React;
   const conversationUi = (() => { try { return ctx.conversation?.ui; } catch { return undefined; } })();
   const agentThreadUi = (() => { try { return conversationUi?.Thread; } catch { return undefined; } })();
@@ -108,8 +110,8 @@ export function createAgentPanel(rt: LinearRuntime, canPanel: boolean) {
       h("span", { className: "el-agent-where" }, "Linear · thread in your DM"),
       thread ? h("button", { type: "button", className: "el-agent-link", onClick: openDm }, "Open in DM") : null,
       agents.length > 1 ? h("label", { className: "el-agent-picker" }, h("span", { className: "el-visually-hidden" }, "Agent"),
-        h<SelectHTMLAttributes<HTMLSelectElement>, HTMLSelectElement>("select", { value: agent?.pubkey ?? "", onChange: (event) => choose(event.target.value) },
-          agents.map((item) => h("option", { key: item.pubkey, value: item.pubkey }, item.name || "Agent")))) : null);
+        h(ChoiceList, { label: "Agent", captioned: true, value: agent?.pubkey ?? "", onValueChange: choose,
+          options: agents.map((item) => ({ value: item.pubkey, label: item.name || "Agent" })) })) : null);
     const label = viewLabel(view);
     const contextChip = label
       ? shared

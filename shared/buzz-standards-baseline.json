@@ -117,7 +117,7 @@
       },
       "host-controls": {
         "<button>": 29,
-        "<select>": 2,
+        "<select>": 1,
         "<textarea>": 3
       },
       "host-dom": {
@@ -163,7 +163,7 @@
         "--accent-4": 1,
         "--accent-7": 1,
         "--accent-8": 1,
-        "--accent-9": 16,
+        "--accent-9": 15,
         "--accent-contrast": 8,
         "--accent-overlay": 1,
         "--amber-11": 1,
@@ -365,7 +365,7 @@
       "host-controls": {
         "<button>": 115,
         "<input>": 21,
-        "<select>": 6,
+        "<select>": 1,
         "<textarea>": 3
       },
       "host-dom": {
@@ -414,8 +414,8 @@
         "--accent-3": 4,
         "--accent-4": 5,
         "--accent-5": 1,
-        "--accent-7": 6,
-        "--accent-8": 4,
+        "--accent-7": 4,
+        "--accent-8": 2,
         "--accent-9": 13,
         "--accent-contrast": 5,
         "--accent-link": 2,
@@ -575,7 +575,7 @@
       "host-controls": {
         "<button>": 36,
         "<input>": 3,
-        "<select>": 2,
+        "<select>": 1,
         "<textarea>": 1
       },
       "host-markers": {
@@ -601,7 +601,6 @@
         "--accent-12": 1,
         "--accent-4": 1,
         "--accent-7": 1,
-        "--accent-8": 1,
         "--accent-9": 12,
         "--accent-contrast": 5,
         "--accent-overlay": 1,
@@ -609,7 +608,7 @@
         "--affordance-strong": 1,
         "--amber-11": 2,
         "--background": 1,
-        "--border": 28,
+        "--border": 27,
         "--channel-row-fill-start": 2,
         "--component-button-primary-bg": 3,
         "--component-button-primary-fg": 1,
@@ -773,7 +772,7 @@
       "colours": {
         "#0008": 1,
         "#151715": 1,
-        "#efc078": 3,
+        "#efc078": 2,
         "#fff": 1,
         "rgb(0 0 0 / .32)": 1
       },
@@ -802,10 +801,9 @@
         "--accent-12": 1,
         "--accent-4": 1,
         "--accent-7": 1,
-        "--accent-8": 1,
         "--accent-9": 6,
         "--accent-contrast": 5,
-        "--amber-11": 3,
+        "--amber-11": 2,
         "--border": 19,
         "--component-button-primary-bg": 3,
         "--component-button-primary-fg": 1,

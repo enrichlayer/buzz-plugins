@@ -1,18 +1,19 @@
 // Readiness (credentials and local services, read from what Operator, Provision and Linear record) and
 // the setup report a person can copy or send to a channel. Both moved from the retired Setup plugin.
-import type { ChangeEvent } from "react";
 import type { Notice } from "./controls";
 import type { HubApp } from "./runtime";
 import { button } from "./controls";
 import { errText } from "./diagnostics";
 import { communityHost, readinessChecks, readinessSummary, setupReportText } from "./readiness";
 import { stopAll } from "./runtime";
+import { createChoiceList } from "./standard/choice-list";
 
 /** A readiness state's chip: its tone and label. */
 const CHECK_CHIP: Readonly<Partial<Record<string, readonly [string, string]>> & Record<"unknown", readonly [string, string]>> = { ready: ["success", "Ready"], attention: ["warning", "Needs attention"], unavailable: ["warning", "Unavailable"], stale: ["warning", "Check again"], unknown: ["outline", "Not checked"] };
 
 export function createReadiness({ hub, store, buzz }: HubApp) {
   const { React, h, validRows } = hub;
+  const ChoiceList = createChoiceList(hub.ctx);
   const { useStore } = store;
   /** Credentials and local services, read from what Operator, Provision and Linear record. */
   function Readiness() {
@@ -80,9 +81,8 @@ export function createReadiness({ hub, store, buzz }: HubApp) {
       h("div", { style: { display: "flex", flexWrap: "wrap", gap: ".5rem", alignItems: "center" } },
         h("button", { ...button(), onClick: copy }, "Copy report"),
         typeof session?.messages?.send === "function" && h(React.Fragment, null,
-          h("select", { "aria-label": "Channel for the report", value: channel, onChange: (e: ChangeEvent<HTMLSelectElement>) => setChannel(e.target.value) },
-            h("option", { value: "" }, "Choose a channel…"),
-            list.filter((c) => c?.id && c.channelType !== "dm").map((c) => h("option", { key: c.id, value: c.id }, c.name || c.id))),
+          h(ChoiceList, { label: "Channel for the report", value: channel, onValueChange: setChannel,
+            options: [{ value: "", label: "Choose a channel…" }, ...list.filter((c) => c?.id && c.channelType !== "dm").map((c) => ({ value: c.id, label: c.name || c.id }))] }),
           h("button", { ...button(), disabled: busy, onClick: send }, busy ? "Sending…" : "Send report"))),
       notice && h("p", { role: notice.kind }, notice.text));
   }

@@ -10,6 +10,7 @@ import { distributionByState, matches, showsRetained, stateLabel } from "./parts
 import type { DeckRuntime } from "./runtime";
 import { formatDuration, formatSeconds, formatTime } from "./time";
 import type { ChecksSnapshot, Commit, DownstreamPipeline, MergeRequestsSnapshot, Pipeline, PipelineJob, PipelinesSnapshot, VisualEvidenceSnapshot, WorkflowDefinition, WorkflowRun, WorkflowsSnapshot } from "./types";
+import { createChoiceList } from "./standard/choice-list";
 import { isOneOf, list } from "./standard/json";
 import { formatNumber, number, text, truthy } from "./values";
 import type { Feedback, Operation, RunCli, ViewState } from "./view-types";
@@ -32,6 +33,7 @@ type WorkflowsProps = { data: WorkflowsSnapshot; operation: Operation | null; on
 /** The Delivery views, drawn with the runtime's React and the shared parts. */
 export function createDeliveryViews(rt: DeckRuntime, ui: DeckParts) {
   const { React, h } = rt;
+  const ChoiceList = createChoiceList(rt.ctx);
   const { Distribution } = rt.charts;
   const { useRef, useState } = React;
   const { Status, Notice, Table, Filter, Time, unavailableNotice, emptyListStatus, projectListStatus } = ui;
@@ -341,7 +343,8 @@ export function createDeliveryViews(rt: DeckRuntime, ui: DeckParts) {
         } }, label))),
       view === "definitions" ? h("section", { className: "el-deck-section", "aria-label": "Workflow definitions" },
         h("div", { className: "el-deck-toolbar el-deck-definitions" },
-          definitions?.length ? h("select", { "aria-label": "Workflow to run", value: selected, onChange: (event: FieldChangeEvent<HTMLSelectElement>) => setSelected(event.target.value) }, h("option", { value: "" }, "Choose a definition"), definitions.map((workflow) => h("option", { key: workflow.id, value: workflow.id }, text(workflow.name, 500) ?? workflow.id))) : null,
+          definitions?.length ? h("label", { className: "el-deck-field" }, h("span", null, "Workflow to run"), h(ChoiceList, { label: "Workflow to run", value: selected, onValueChange: setSelected,
+            options: [{ value: "", label: "Choose a definition" }, ...definitions.map((workflow) => ({ value: workflow.id, label: text(workflow.name, 500) ?? workflow.id }))] })) : null,
           definitions?.length ? h("button", { type: "button", disabled: operation?.busy || !selected, onClick: () => onCli(`run:${selected}`, `Run ${selected}`, workflowArgs("run", selected)) }, chosen ? `Run ${text(chosen.name, 500) ?? chosen.id}` : "Run workflow") : null,
           h("button", { type: "button", className: definitions?.length ? "el-deck-quiet" : undefined, disabled: operation?.busy, onClick: loadDefinitions }, definitions ? "Reload definitions" : "Load definitions")),
         chosen ? h("p", { className: "el-deck-meta" }, text(chosen.description, 800) ?? "Starts a new workflow run.", number(chosen.steps) !== null ? ` · ${chosen.steps} steps` : null, " · ", h("code", null, chosen.id)) : null,

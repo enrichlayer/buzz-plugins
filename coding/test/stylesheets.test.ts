@@ -24,6 +24,8 @@ const digest = (css: string) => createHash("sha256").update(css).digest("hex").s
 const CHOICE = "427ad36e9df62acb";
 const CHOICE_AND_COMPONENTS = "c5cc778f7af6c48f";
 const QUESTION_CARD = "7a237c9fc7a6f297";
+/** CHOICE_CSS as it is now: 1.0.2's without the coloured edge on the question shortcut, and with Buzz's own list. */
+const CHOICE_NOW = "a0d878392ffc8dac";
 
 test("the re-recorded snapshots are the 1.0.2 snapshots without their <style> elements", () => {
   assert.deepEqual(Object.keys(snapshots), Object.keys(perViewStyles));
@@ -54,12 +56,12 @@ test("the one snapshot a bug fix changed: a plan step whose status is a list is 
   assert.deepEqual(after.filter((_, i) => i !== 9), before.filter((_, i) => i !== 9));
 });
 
-test("apply adds the three stylesheets to the head once, in order: the card's and its own as the views drew them, then its scoped copy of the shared one", () => {
+test("apply adds the three stylesheets to the head once, in order: the card's, its own, then its scoped copy of the shared one", () => {
   const { dispose } = applyPlugin();
   try {
     const [card, own, components, ...rest] = documentSheets();
     assert.deepEqual(rest, []);
-    assert.equal(digest(card + own), CHOICE, "the card's rules, then the plugin's own: 1.0.2's CHOICE_CSS");
+    assert.equal(digest(card + own), CHOICE_NOW, "the card's rules, then the plugin's own");
     // The shared component styles, scoped to coding's root (src/standard.json, buzzComponentsRoot), as npm run sync wrote them,
     // then the declarations Linear's page rules gave coding's elements (src/styles.ts, PAGE_RULES_CSS; page-rules.test.ts).
     assert.equal(components, readFileSync(new URL("../src/standard/buzz-components.css", import.meta.url), "utf8") +

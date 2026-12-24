@@ -13,6 +13,8 @@ export type SearchMore = { issues: Issue[]; searching: boolean; failed: boolean 
 /** Closes a `details` menu on Escape and returns focus to its summary, as the card's Move menu does. */
 export function closeMenuOnEscape(event: ReactKeyboardEvent<HTMLDetailsElement>): void {
   if (event.key !== "Escape" || !event.currentTarget.open) return;
+  // A list opened from inside the menu draws in a portal: React bubbles its keys here, and its Escape is its own.
+  if (!event.currentTarget.contains(event.target as Node)) return;
   event.preventDefault();
   event.stopPropagation();
   event.currentTarget.open = false;

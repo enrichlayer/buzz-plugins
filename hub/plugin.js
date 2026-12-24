@@ -3166,6 +3166,8 @@ var HUB_NATIVE_CSS = `
     ${N} > details[open] { padding-bottom: var(--space-4, 1rem); }
     ${N} > details > p { margin-top: 0; }
     ${N} pre { margin-bottom: var(--space-3, .75rem); padding: var(--space-3, .75rem) var(--space-4, 1rem); border-radius: var(--space-3, .75rem); background: var(--surface-inset, #f5f5f6); color: var(--text-standard, #191919); font-size: var(--text-caption, .75rem); line-height: 1.125rem; }
+    /* Buzz's own list (standard/choice-list.ts): Buzz's layered styles draw its trigger, not this plugin's button rules. */
+    :root:root:root:root:root [data-el-hub] button[role="combobox"][data-buzz-ui] { all:revert-layer !important; }
     /* Fields (Browse channels filter, report channel): Buzz's rounded search field. */
     ${N} :is(input[type=search], select) { min-height: var(--size-control-sm, 2rem); padding: 0 var(--space-4, 1rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-pill, 9999px) !important; background: var(--surface-panel, #fff); color: var(--text-standard, #191919); font: inherit; }
     ${N} :is(input[type=search], select):focus-visible { outline: 2px solid var(--border-focus, #000); outline-offset: 2px; }
@@ -3909,6 +3911,47 @@ function createPluginList({ hub, store, silent, updates, buzz }) {
 		UpdateAllNotice
 	};
 }
+// src/standard/choice-list.ts
+function createChoiceList(ctx) {
+	const h = ctx.react.createElement;
+	function hostSelect() {
+		try {
+			const found = fieldOf(ctx.reflect?.get?.("ui"), "Select");
+			return typeof found === "function" ? found : null;
+		} catch {
+			return null;
+		}
+	}
+	return function ChoiceList({ label, value, onValueChange, options, groups = [], disabled = false, captioned = false, style }) {
+		const Select = hostSelect();
+		if (Select) return h(Select, {
+			label,
+			value,
+			onValueChange,
+			disabled,
+			variant: "compact",
+			groups: options.length ? [{
+				label: "",
+				options
+			}, ...groups] : groups
+		});
+		const option = (choice) => h("option", {
+			key: choice.value,
+			value: choice.value,
+			disabled: choice.disabled
+		}, choice.label);
+		return h("select", {
+			"aria-label": captioned ? void 0 : label,
+			value,
+			disabled,
+			style,
+			onChange: (event) => onValueChange(event.currentTarget.value)
+		}, options.map(option), groups.map((group) => h("optgroup", {
+			key: group.label,
+			label: group.label
+		}, group.options.map(option))));
+	};
+}
 // src/readiness-view.ts
 /** A readiness state's chip: its tone and label. */
 var CHECK_CHIP = {
@@ -3920,6 +3963,7 @@ var CHECK_CHIP = {
 };
 function createReadiness({ hub, store, buzz }) {
 	const { React, h, validRows } = hub;
+	const ChoiceList = createChoiceList(hub.ctx);
 	const { useStore } = store;
 	/** Credentials and local services, read from what Operator, Provision and Linear record. */
 	function Readiness() {
@@ -4034,14 +4078,18 @@ function createReadiness({ hub, store, buzz }) {
 		} }, h("button", {
 			...button(),
 			onClick: copy
-		}, "Copy report"), typeof session?.messages?.send === "function" && h(React.Fragment, null, h("select", {
-			"aria-label": "Channel for the report",
+		}, "Copy report"), typeof session?.messages?.send === "function" && h(React.Fragment, null, h(ChoiceList, {
+			label: "Channel for the report",
 			value: channel,
-			onChange: (e) => setChannel(e.target.value)
-		}, h("option", { value: "" }, "Choose a channel…"), list.filter((c) => c?.id && c.channelType !== "dm").map((c) => h("option", {
-			key: c.id,
-			value: c.id
-		}, c.name || c.id))), h("button", {
+			onValueChange: setChannel,
+			options: [{
+				value: "",
+				label: "Choose a channel…"
+			}, ...list.filter((c) => c?.id && c.channelType !== "dm").map((c) => ({
+				value: c.id,
+				label: c.name || c.id
+			}))]
+		}), h("button", {
 			...button(),
 			disabled: busy,
 			onClick: send
