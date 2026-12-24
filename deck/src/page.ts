@@ -24,7 +24,7 @@ import { text } from "./values";
 import { convergenceCoverage } from "./view-diagnostics";
 import type { Operation, ViewObservation } from "./view-types";
 import type { OperatorViews } from "./views";
-import { readinessRoute, rememberMachineReadiness } from "./work";
+import { operatorRoute, rememberMachineReadiness } from "./work";
 import type { WorkHomeView } from "./work-home";
 import type { WorkThreads } from "./work-threads";
 
@@ -93,7 +93,7 @@ const matchesAction = (id: string, pattern: string) => pattern.endsWith("*") ? i
 type RuntimeHealthProps = { attempt: number; setup: boolean; problem: string | null | undefined; lastReadAt: number | null };
 
 /** The Operator page. */
-export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorViews, WorkHome: WorkHomeView, threads: WorkThreads, TaskDashboards: () => ReactElement) {
+export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorViews, WorkHome: WorkHomeView, threads: WorkThreads, TaskDashboards: (props: { linked: string | null; entry: string | undefined }) => ReactElement) {
   const { ctx, host, controller, React, h } = rt;
   const { useCallback, useEffect, useRef, useState, useSyncExternalStore } = React;
   const { PluginPageLink, Status, Notice, Output } = ui;
@@ -205,10 +205,11 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
   }
 
   function DeckPage({ navigation }: DeckPageProps = {}): ReactElement {
-    // Buzz's route data (any JSON value): readinessRoute checks its fields one by one.
+    // Buzz's route data (any JSON value): operatorRoute checks its fields one by one.
     const params = navigation?.target?.route?.params as RouteParams | null | undefined;
-    const routeTopic = readinessRoute(params) ? params.topic : null;
+    const routeTopic = operatorRoute(params) ? params.topic : null;
     const routeFinding = routeTopic ? params?.finding ?? "" : "";
+    const routeDashboard = routeTopic ? params?.dashboard ?? null : null;
     const [topic, setTopic] = useState(routeTopic ?? lastTopic);
     const [catalogKind, setCatalogKind] = useState("cli");
     const [workSource, setWorkSource] = useState<{ topic: string; id: string } | null>(null);
@@ -515,7 +516,7 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
         h("button", { type: "button", onClick: () => chooseTopic("work") }, "Back to work"),
         h("span", null, workSource.id), h("button", { type: "button", onClick: () => setWorkSource(null) }, topic === "workflows" ? "Show all runs" : "Show all tasks")),
       topic === "work-threads" ? h("section", { className: "el-deck-work-threads", "aria-label": "Work threads" }, h(WorkThreadIndex, null)) : null,
-      topic === "task-dashboards" ? h(TaskDashboards, null) : null,
+      topic === "task-dashboards" ? h(TaskDashboards, { linked: routeDashboard, entry: navigation?.entryId }) : null,
       tourReturn && topic !== "setup-wizard" ? h("button", { type: "button", onClick: () => chooseTopic("setup-wizard", null, true) }, "Return to setup tour") : null,
       definition.projectAction ? h("form", { className: "el-deck-toolbar", onSubmit: (event) => {
         event.preventDefault();

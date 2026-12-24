@@ -89,7 +89,8 @@ export function createTaskDashboards(rt: DeckRuntime, ui: DeckParts, { openWorkT
         h(DashboardContents, { model, busy, send })));
   }
 
-  return function TaskDashboards(): ReactElement {
+  /** `linked` is the slug a link asked for, and `entry` the visit it came with: the same link opens it again. */
+  return function TaskDashboards({ linked, entry }: { linked: string | null; entry: string | undefined }): ReactElement {
     const [reads, setReads] = useState<Readonly<Record<DashboardSource, SourceRead>>>(() => ({
       local: { overview: remembered.local, loading: true }, hosted: { overview: remembered.hosted, loading: true } }));
     const [now, setNow] = useState(() => Date.now());
@@ -97,6 +98,10 @@ export function createTaskDashboards(rt: DeckRuntime, ui: DeckParts, { openWorkT
     const [filter, setFilter] = useState<DashboardFilter>("all");
     const [shown, setShown] = useState({ running: PAGE, finished: PAGE });
     const [opened, setOpened] = useState<DashboardRow | null>(null);
+    const [wanted, setWanted] = useState(linked);
+    useEffect(() => setWanted(linked), [linked, entry]);
+    const linkedRow = wanted ? SOURCES.flatMap(source => reads[source].overview?.rows ?? []).find(row => row.slug === wanted) : undefined;
+    useEffect(() => { if (linkedRow) { setOpened(linkedRow); setWanted(null); } }, [linkedRow]);
     const active = useRef<Partial<Record<DashboardSource, AbortController>>>({});
     const root = useRef<HTMLDivElement>(null);
     const returnTo = useRef<string | null>(null);
@@ -164,6 +169,9 @@ export function createTaskDashboards(rt: DeckRuntime, ui: DeckParts, { openWorkT
     return h("div", { className: "el-dashboards", ref: root },
       h("p", { role: "status" }, rows.length > 0 && [count(rows.filter(row => !row.finishedAt).length, "running", "running"), `${count(waiting, "question")} waiting on you`, `${stuck.toLocaleString()} stuck`].join(" · "),
         loading.length > 0 && h("span", { className: "el-deck-meta" }, rows.length > 0 && " · ", `Reading ${loading.join(" and ")} dashboards…`)),
+      wanted && !linkedRow && !SOURCES.some(source => reads[source].loading) && h(Notice, { title: `The dashboard ${wanted} is not in this list` },
+        h("p", null, failures.length ? "Not every list could be read. Choose Refresh to look again." : "It may have been removed, or it is on another computer and was never published."),
+        h(Button, { onClick: () => setWanted(null) }, "Dismiss")),
       failures.map(({ source, error }) => h(Notice, { key: source, title: `${source === "local" ? "This machine’s" : "Hosted"} dashboards could not be read`, tone: "warning" },
         h("p", null, error.message), reads[source].overview && h("p", null, "Showing the last list read."))),
       unreadable > 0 && h("p", { className: "el-deck-meta" }, `${count(unreadable, "dashboard")} could not be read and ${unreadable === 1 ? "is" : "are"} not listed.`),

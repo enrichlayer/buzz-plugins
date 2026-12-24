@@ -27,6 +27,9 @@ source last observed it, and whether that is current, stale or unavailable. Use 
   you or stuck. Choose one to read its steps, questions, deliverables and timeline and to answer its agent; a dashboard
   connected to a thread offers Open its thread. If a source cannot be read, the view says which and why. It needs a
   managed Tools version whose dashboard helper can list dashboards, and says so when yours is older.
+  A link opens the view, or one dashboard in it:
+  `buzz://plugin?id=enrichlayer.deck&page=operator&route.topic=task-dashboards&route.dashboard=<name>`. The old
+  Workbench pages use these links.
 - Fleet lists this machine's agent sessions in Enrich Layer repositories; it counts the others without showing them.
   When that check cannot run, such as without its helper, it says why and offers to show the unchecked ones.
   Go to session shows a session's Rex tab, or the row says it has none. Open thread opens the work thread bound to it

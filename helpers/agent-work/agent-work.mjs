@@ -284,11 +284,10 @@ async function attachDetached(args, cwd, opened, onLine) {
       const progress = output("stderr").split(/\r?\n/).filter((line) => safeText(line));
       for (; shown < progress.length; shown += 1) onLine(safeText(progress[shown], 200));
       if (ended !== null) throw new Refusal(commandReason({ stdout: output("stdout"), stderr: output("stderr") }, "el-git ended without opening the session."));
-      if (/creating a local Rex session/.test(output("stderr"))) {
-        const session = await opened();
-        if (session) { child.unref(); return session; }
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      // The tab itself is the evidence: el-git does not always print that it opened one.
+      const session = await opened();
+      if (session) { child.unref(); return session; }
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
     }
   } finally { running.delete(child); rmSync(folder, { recursive: true, force: true }); }
 }

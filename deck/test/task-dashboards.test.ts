@@ -12,7 +12,7 @@ import * as F from "./conversion-fixtures.ts";
 
 type Request = Readonly<{ op: string; source: string; slug?: string; id?: string; scope?: unknown; answers?: readonly Readonly<{ questionId: string; answer: string }>[] }>;
 type Reply = object | Error;
-type Page = Readonly<{ id: string; component: ComponentType<object> }>;
+type Page = Readonly<{ id: string; component: ComponentType<object>; route?: Readonly<{ validate: (params: object) => boolean }> }>;
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const row = (slug: string, extra: object = {}) => ({
@@ -41,7 +41,7 @@ const { createRoot } = await import("react-dom/client");
 for (const name of ["window", "document"]) delete globals[name];
 
 /** Opens the Operator page on Task dashboards, its helper answering from `reply`. */
-async function open(t: TestContext, reply: (request: Request) => Reply, controls: object | undefined = undefined) {
+async function open(t: TestContext, reply: (request: Request) => Reply, controls: object | undefined = undefined, params: object | null = null) {
   const dom = new JSDOM("<!doctype html><main></main>", { url: "https://buzz.test/" });
   Object.assign(globals, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, CSS: { escape: String }, IS_REACT_ACT_ENVIRONMENT: true });
   const requests: Request[] = [], opened: object[] = [], pages: Page[] = [], effects: (() => void)[] = [];
@@ -85,7 +85,12 @@ async function open(t: TestContext, reply: (request: Request) => Reply, controls
     dom.window.close();
     for (const name of ["window", "document", "localStorage", "CSS", "IS_REACT_ACT_ENVIRONMENT"]) delete globals[name];
   });
-  await React.act(async () => root.render(React.createElement(page.component)));
+  const visit = async (entryId: string) => {
+    const props: object = params ? { navigation: { target: { route: { params } }, entryId } } : {};
+    await React.act(async () => root.render(React.createElement(page.component, props)));
+    await settle();
+  };
+  await visit("e1");
   const press = async (label: string) => {
     const button = [...main.querySelectorAll("button")].find(element => element.textContent?.trim().startsWith(label));
     assert.ok(button, `a button that starts with ${label}`);
@@ -99,9 +104,9 @@ async function open(t: TestContext, reply: (request: Request) => Reply, controls
       input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     });
   };
-  await press("Task dashboards");
+  if (!params) await press("Task dashboards");
   const view = () => { const found = main.querySelector(".el-dashboards"); assert.ok(found); return found; };
-  return { requests, opened, view, press, fill, document: dom.window.document };
+  return { requests, opened, view, press, fill, visit, validate: page.route?.validate, document: dom.window.document };
 }
 
 test("running dashboards come first, then finished ones, with the hosted index's statuses and counts", async t => {
@@ -114,6 +119,28 @@ test("running dashboards come first, then finished ones, with the hosted index's
   assert.deepEqual(texts(view(), ".el-dashboards-row .el-deck-meta").slice(0, 1), ["DEV-7 · 1/3 steps · on: Build · updated 5m ago"]);
   assert.match(texts(view(), ".el-dashboards-row").at(-1) ?? "", /took 2h 3m/);
   assert.match(view().textContent ?? "", /2 dashboards could not be read and are not listed/);
+});
+
+test("a link opens its dashboard, again on another visit, and says when the dashboard is not listed", async t => {
+  const reply = (request: Request): Reply => request.op === "overview" ? overviews({ rows: ROWS, unreadable: 0 })(request) : new Error("not in this test");
+  const { view, requests, press, visit, validate } = await open(t, reply, undefined, { topic: "task-dashboards", dashboard: "stale" });
+  const views = () => requests.filter(request => request.op === "view").map(request => request.slug);
+  assert.deepEqual(views(), ["stale"]);
+  await press("Back to all dashboards");
+  assert.equal(view().querySelectorAll("[data-dashboard]").length, 4, "back in the list, it stays there");
+  await visit("e2");
+  assert.deepEqual(views(), ["stale", "stale"]);
+  assert.ok(validate);
+  for (const params of [{ topic: "fleet" }, { topic: "factory-workspaces" }, { topic: "task-dashboards" }, { topic: "setup-health", finding: "gitlab-token" }]) assert.equal(validate(params), true, JSON.stringify(params));
+  for (const params of [{ topic: "fleet", dashboard: "stale" }, { topic: "task-dashboards", dashboard: "../x" }, { topic: "task-dashboards", finding: "x" }, { topic: "work" }, { topic: "task-dashboards", run: "1" }]) assert.equal(validate(params), false, JSON.stringify(params));
+});
+
+test("a link to a dashboard that is not listed says so until dismissed", async t => {
+  const { view, press } = await open(t, overviews({ rows: ROWS, unreadable: 0 }), undefined, { topic: "task-dashboards", dashboard: "gone" });
+  assert.match(view().textContent ?? "", /The dashboard gone is not in this list/);
+  assert.equal(view().querySelectorAll("[data-dashboard]").length, 4);
+  await press("Dismiss");
+  assert.doesNotMatch(view().textContent ?? "", /is not in this list/);
 });
 
 test("filters and search narrow the list, and a long group shows 25 at a time", async t => {

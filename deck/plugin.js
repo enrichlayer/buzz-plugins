@@ -14577,10 +14577,18 @@ function workConversations(snapshot) {
 	}
 	return [...byThread.values()].sort((a, b) => b.at - a.at);
 }
-/** Whether route data opens Setup health (with a finding) or the Setup wizard. */
-function readinessRoute(params) {
-	if (!params || !isOneOf(["setup-health", "setup-wizard"], params.topic)) return false;
-	return Object.keys(params).every((key) => key === "topic" || key === "finding") && (params.finding === void 0 || params.topic === "setup-health" && typeof params.finding === "string" && /^[\w.-]{1,200}$/.test(params.finding));
+/** The views a link can open. */
+var LINKED_TOPICS = [
+	"setup-health",
+	"setup-wizard",
+	"task-dashboards",
+	"fleet",
+	"factory-workspaces"
+];
+/** Whether route data opens one of those views: Setup health with a finding, or Task dashboards with a dashboard. */
+function operatorRoute(params) {
+	if (!params || !isOneOf(LINKED_TOPICS, params.topic)) return false;
+	return Object.keys(params).every((key) => key === "topic" || key === "finding" || key === "dashboard") && (params.dashboard === void 0 || params.topic === "task-dashboards" && typeof params.dashboard === "string" && /^[a-z0-9][a-z0-9-]{0,127}$/.test(params.dashboard)) && (params.finding === void 0 || params.topic === "setup-health" && typeof params.finding === "string" && /^[\w.-]{1,200}$/.test(params.finding));
 }
 /** Records this machine's setup readiness, from a Setup health observation, for EL Hub's readiness view. */
 function rememberMachineReadiness(data, scope) {
@@ -14838,8 +14846,9 @@ function createDeckPage(rt, ui, views, WorkHome, threads, TaskDashboards) {
 	}
 	function DeckPage({ navigation } = {}) {
 		const params = navigation?.target?.route?.params;
-		const routeTopic = readinessRoute(params) ? params.topic : null;
+		const routeTopic = operatorRoute(params) ? params.topic : null;
 		const routeFinding = routeTopic ? params?.finding ?? "" : "";
+		const routeDashboard = routeTopic ? params?.dashboard ?? null : null;
 		const [topic, setTopic] = useState(routeTopic ?? lastTopic);
 		const [catalogKind, setCatalogKind] = useState("cli");
 		const [workSource, setWorkSource] = useState(null);
@@ -15235,7 +15244,10 @@ function createDeckPage(rt, ui, views, WorkHome, threads, TaskDashboards) {
 		}, topic === "workflows" ? "Show all runs" : "Show all tasks")), topic === "work-threads" ? h("section", {
 			className: "el-deck-work-threads",
 			"aria-label": "Work threads"
-		}, h(WorkThreadIndex, null)) : null, topic === "task-dashboards" ? h(TaskDashboards, null) : null, tourReturn && topic !== "setup-wizard" ? h("button", {
+		}, h(WorkThreadIndex, null)) : null, topic === "task-dashboards" ? h(TaskDashboards, {
+			linked: routeDashboard,
+			entry: navigation?.entryId
+		}) : null, tourReturn && topic !== "setup-wizard" ? h("button", {
 			type: "button",
 			onClick: () => chooseTopic("setup-wizard", null, true)
 		}, "Return to setup tour") : null, definition.projectAction ? h("form", {
@@ -16332,7 +16344,8 @@ function createTaskDashboards(rt, ui, { openWorkThread }, { DashboardContents })
 			send
 		})));
 	}
-	return function TaskDashboards() {
+	/** `linked` is the slug a link asked for, and `entry` the visit it came with: the same link opens it again. */
+	return function TaskDashboards({ linked, entry }) {
 		const [reads, setReads] = useState(() => ({
 			local: {
 				overview: remembered.local,
@@ -16351,6 +16364,15 @@ function createTaskDashboards(rt, ui, { openWorkThread }, { DashboardContents })
 			finished: PAGE$1
 		});
 		const [opened, setOpened] = useState(null);
+		const [wanted, setWanted] = useState(linked);
+		useEffect(() => setWanted(linked), [linked, entry]);
+		const linkedRow = wanted ? SOURCES.flatMap((source) => reads[source].overview?.rows ?? []).find((row) => row.slug === wanted) : void 0;
+		useEffect(() => {
+			if (linkedRow) {
+				setOpened(linkedRow);
+				setWanted(null);
+			}
+		}, [linkedRow]);
 		const active = useRef({});
 		const root = useRef(null);
 		const returnTo = useRef(null);
@@ -16459,7 +16481,7 @@ function createTaskDashboards(rt, ui, { openWorkThread }, { DashboardContents })
 			count(rows.filter((row) => !row.finishedAt).length, "running", "running"),
 			`${count(waiting, "question")} waiting on you`,
 			`${stuck.toLocaleString()} stuck`
-		].join(" · "), loading.length > 0 && h("span", { className: "el-deck-meta" }, rows.length > 0 && " · ", `Reading ${loading.join(" and ")} dashboards…`)), failures.map(({ source, error }) => h(Notice, {
+		].join(" · "), loading.length > 0 && h("span", { className: "el-deck-meta" }, rows.length > 0 && " · ", `Reading ${loading.join(" and ")} dashboards…`)), wanted && !linkedRow && !SOURCES.some((source) => reads[source].loading) && h(Notice, { title: `The dashboard ${wanted} is not in this list` }, h("p", null, failures.length ? "Not every list could be read. Choose Refresh to look again." : "It may have been removed, or it is on another computer and was never published."), h(Button, { onClick: () => setWanted(null) }, "Dismiss")), failures.map(({ source, error }) => h(Notice, {
 			key: source,
 			title: `${source === "local" ? "This machine’s" : "Hosted"} dashboards could not be read`,
 			tone: "warning"
@@ -20253,7 +20275,7 @@ function apply(ctx) {
 		primary: true,
 		route: {
 			version: 1,
-			validate: readinessRoute
+			validate: operatorRoute
 		},
 		component: DeckPage
 	});

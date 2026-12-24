@@ -21,7 +21,7 @@ import { embeddedBoundary, labelledCreateElement } from "./runtime";
 import { DECK_CSS, PAGE_RULES_CSS } from "./styles";
 import { createTaskDashboards } from "./view-dashboards";
 import { createOperatorViews } from "./views";
-import { readinessRoute, unboundWorkbenchId, workbenchRoute } from "./work";
+import { operatorRoute, unboundWorkbenchId, workbenchRoute } from "./work";
 import { createWorkHome } from "./work-home";
 import { createWorkThreads } from "./work-threads";
 
@@ -52,8 +52,8 @@ export function apply(ctx: HostContext): void {
 
   ctx.conversation?.registerMessage?.({ id: "factory-activity", title: "Factory activity",
     matches: message => inFactoryCommunity(ctx.relay?.snapshot?.()) && Boolean(parseFactoryNotice(message)), component: FactoryNotice });
-  // Buzz hands route data as any JSON value; readinessRoute, workbenchRoute and unboundWorkbenchId check its fields.
-  ctx.pages.register({ id: "operator", title: "Operator", icon: PAGE_ICON, primary: true, route: { version: 1, validate: readinessRoute as (params: JsonValue) => boolean }, component: DeckPage });
+  // Buzz hands route data as any JSON value; operatorRoute, workbenchRoute and unboundWorkbenchId check its fields.
+  ctx.pages.register({ id: "operator", title: "Operator", icon: PAGE_ICON, primary: true, route: { version: 1, validate: operatorRoute as (params: JsonValue) => boolean }, component: DeckPage });
   // Not primary, so it has no navigation slot; Buzz page search can still list it, where it shows the
   // work-thread index. It exists so posted session links still open their thread.
   ctx.pages.register({ id: "workbench", title: "Work thread", icon: PAGE_ICON,

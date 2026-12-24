@@ -118,9 +118,11 @@ test("attach, detached: resolves once its tab exists, and gives el-git's reason 
   const { attachDetached } = defaultPorts();
   program('echo \'{"data":{"outcome":"refused","detail":"the running session uses herdr"}}\'; exit 1');
   await assert.rejects(attachDetached(["attach"], folder, async () => null, () => {}), { constructor: Refusal, message: "the running session uses herdr" });
-  program(`echo $$ > ${join(folder, "pid")}; echo "creating a local Rex session for ws-a" >&2; exec sleep 60`);
-  assert.deepEqual(await attachDetached(["attach"], folder, async () => ({ label: "factory-dev-1" }), (line) => progress.push(line)), { label: "factory-dev-1" });
-  assert.deepEqual(progress, ["creating a local Rex session for ws-a"]);
+  program(`echo $$ > ${join(folder, "pid")}; echo "staging the credential" >&2; exec sleep 60`);
+  // Nothing says that the tab opened: it is there at the second look.
+  let looks = 0;
+  assert.deepEqual(await attachDetached(["attach"], folder, async () => (looks += 1) === 2 ? { label: "factory-dev-1" } : undefined, (line) => progress.push(line)), { label: "factory-dev-1" });
+  assert.deepEqual(progress, ["staging the credential"]);
   const pid = Number(readFileSync(join(folder, "pid"), "utf8"));
   assert.ok(process.kill(pid, 0), "the attach keeps running after the tab opened");
   process.kill(pid);

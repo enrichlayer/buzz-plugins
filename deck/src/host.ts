@@ -21,6 +21,7 @@ export type ActivitySnapshot = Readonly<{ status: string; turns: readonly Activi
 export type RouteParams = Readonly<{
   topic?: string;
   finding?: string;
+  dashboard?: string;
   sessionId?: string;
   channelId?: string;
   threadId?: string;

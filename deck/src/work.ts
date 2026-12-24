@@ -37,10 +37,13 @@ export function workConversations(snapshot: ActivitySnapshot | null | undefined)
   }
   return [...byThread.values()].sort((a, b) => b.at - a.at);
 }
-/** Whether route data opens Setup health (with a finding) or the Setup wizard. */
-export function readinessRoute(params: RouteParams | null | undefined): params is RouteParams {
-  if (!params || !isOneOf(["setup-health", "setup-wizard"], params.topic)) return false;
-  return Object.keys(params).every(key => key === "topic" || key === "finding") &&
+/** The views a link can open. */
+const LINKED_TOPICS = ["setup-health", "setup-wizard", "task-dashboards", "fleet", "factory-workspaces"];
+/** Whether route data opens one of those views: Setup health with a finding, or Task dashboards with a dashboard. */
+export function operatorRoute(params: RouteParams | null | undefined): params is RouteParams {
+  if (!params || !isOneOf(LINKED_TOPICS, params.topic)) return false;
+  return Object.keys(params).every(key => key === "topic" || key === "finding" || key === "dashboard") &&
+    (params.dashboard === undefined || (params.topic === "task-dashboards" && typeof params.dashboard === "string" && /^[a-z0-9][a-z0-9-]{0,127}$/.test(params.dashboard))) &&
     (params.finding === undefined || (params.topic === "setup-health" && typeof params.finding === "string" && /^[\w.-]{1,200}$/.test(params.finding)));
 }
 

@@ -369,7 +369,7 @@ test("apply registers two pages, two panels, one message renderer and one styles
   assert.equal(document.head.querySelectorAll("style").length, 0, "the first effect removes the stylesheet");
 });
 
-test("page routes: the Operator page accepts readiness routes; the work-thread page accepts thread and session links", (t) => {
+test("page routes: the Operator page accepts the views a link can open; the work-thread page accepts thread and session links", (t) => {
   const h = harness(t);
   const operatorRoute = h.registered.pages[0].route.validate;
   const workbenchRoute = h.registered.pages[1].route.validate;
@@ -382,7 +382,13 @@ test("page routes: the Operator page accepts readiness routes; the work-thread p
     [{ topic: "setup-wizard", finding: "gitlab-token" }, false, false],
     [{ topic: "setup-health", finding: "bad finding!" }, false, false],
     [{ topic: "setup-health", other: 1 }, false, false],
-    [{ topic: "fleet" }, false, false],
+    [{ topic: "fleet" }, true, false],
+    [{ topic: "factory-workspaces" }, true, false],
+    [{ topic: "task-dashboards" }, true, false],
+    [{ topic: "task-dashboards", dashboard: "dev-16637-workbench" }, true, false],
+    [{ topic: "task-dashboards", dashboard: "../secret" }, false, false],
+    [{ topic: "fleet", dashboard: "dev-16637-workbench" }, false, false],
+    [{ topic: "work" }, false, false],
     [{ channelId: "c1" }, false, true],
     [{ channelId: "c1", threadId: F.THREAD }, false, true],
     [{ channelId: "c1", threadId: F.THREAD, messageId: F.THREAD_2 }, false, true],
