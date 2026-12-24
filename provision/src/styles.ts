@@ -11,8 +11,8 @@ export const PROVISION_CSS = `
 [data-el-provision] .type-repair { display:block; margin-top:4px; }
 [data-el-provision] td :is([role=status],[role=alert]) { display:block; }
 [data-el-provision] .meta { color:var(--neutral-11); }
-[data-el-provision] :is(input,button) { max-width:100%; min-width:0; min-height:36px; padding:6px 10px; box-sizing:border-box; color:var(--neutral-12); background:var(--neutral-3); border:1px solid var(--border); font:inherit; }
-[data-el-provision] button { cursor:pointer; }
+[data-el-provision] :is(input,button) { max-width:100%; min-width:0; min-height:36px; padding:6px 10px; box-sizing:border-box; color:var(--neutral-12); background:var(--neutral-3); border:1px solid var(--border); border-radius:var(--radius-control, 1.25rem); font:inherit; }
+[data-el-provision] button { cursor:pointer; border-radius:var(--radius-capsule, 2.125rem); }
 [data-el-provision] button[data-primary] { background:var(--accent-9); color:var(--accent-contrast); }
 [data-el-provision] :is(button,input,summary):focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
 [data-el-provision] .actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }

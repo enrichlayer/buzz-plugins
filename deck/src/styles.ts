@@ -461,4 +461,7 @@ export const DECK_CSS = `
 export const PAGE_RULES_CSS = `
 :root:root:root:root [data-el-page-stack]:where([data-el-deck], [data-el-deck] *) { gap: var(--space-4, 1rem); }
 :root:root:root:root [data-el-page-header]:where([data-el-deck], [data-el-deck] *) { margin-bottom: 0; }
+/* Segmented controls: Buzz's corners, where the shared component styles draw a square-cornered track. */
+:root:root:root:root [data-el-deck] [data-el-segmented-control] { border-radius: var(--radius-container, 1.25rem) !important; }
+:root:root:root:root [data-el-deck] [data-el-segmented-control] button { border-radius: var(--radius-control, 1.25rem) !important; }
 `;

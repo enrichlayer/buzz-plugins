@@ -182,7 +182,7 @@ export function createPluginList({ hub, store, silent, updates, buzz }: HubApp) 
     const Menu = buzz.hostMenu();
     const isBleeding = track === "bleeding-edge";
     const controls = Button
-      ? h("div", { style: { display: "flex", alignItems: "center", gap: "var(--space-2, .5rem)", flexShrink: 0 }, role: "group", "aria-label": "Release role" },
+      ? h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-2, .5rem)", flexShrink: 0, maxWidth: "100%" }, role: "group", "aria-label": "Release role" },
           h(Button, {
             size: "sm",
             variant: isBleeding ? "subtle" : "prominent",

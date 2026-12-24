@@ -26,7 +26,7 @@ export const questionCardStyles = `
 [data-el-choice] .el-choice-option-wrap { min-width:0; }
 [data-el-choice] [data-question-option] { max-width:100%; text-align:left; white-space:normal; overflow-wrap:anywhere; }
 [data-el-choice] .el-choice-option-wrap p { margin:6px 0 0; color:var(--neutral-11); }
-[data-el-choice] .el-choice-option-wrap pre, [data-el-choice] details pre { max-height:256px; overflow:auto; margin:8px 0 0; padding:12px; background:var(--neutral-1); color:var(--neutral-12); white-space:pre-wrap; overflow-wrap:anywhere; }
+[data-el-choice] .el-choice-option-wrap pre, [data-el-choice] details pre { border-radius:var(--radius-row,.75rem); max-height:256px; overflow:auto; margin:8px 0 0; padding:12px; background:var(--neutral-1); color:var(--neutral-12); white-space:pre-wrap; overflow-wrap:anywhere; }
 [data-operator-question] { border-inline-start:3px solid var(--amber-9,var(--accent-9)); padding-inline-start:14px; margin-block:10px; }
 [data-operator-question=closed] { border-color:var(--border,var(--neutral-6)); }
 [data-operator-question] .el-operator-status { color:var(--amber-11,var(--accent-11)); font-weight:600; font-size:.8125rem; margin:0 0 4px; }

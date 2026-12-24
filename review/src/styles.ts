@@ -284,6 +284,11 @@ textarea.el-review-control { resize:vertical; }
 .el-gitlab-connection .el-gitlab-input { flex:1 1 16rem; min-width:0; min-height:2rem; padding:var(--space-1, .25rem) var(--space-3, .75rem); font:inherit; color:var(--text-standard, #0f0f0f); background:var(--surface-inset, #f5f5f6); border:1px solid var(--border-standard, #e8e8e8); border-radius:var(--radius-control, 1.25rem); }
 .el-gitlab-connection .el-gitlab-input:focus-visible { outline:2px solid var(--border-focus, #000); outline-offset:1px; }
 .el-gitlab-connection [role=alert] { color:var(--text-danger, #a9252c); }
+/* The header keeps its distance from what follows it. */
+:root:root:root:root:root [data-el-review] > [data-el-page-header] { margin-bottom: var(--space-4, 1rem); }
+/* Segmented controls: Buzz's corners, where the shared component styles draw a square-cornered track. */
+:root:root:root:root [data-el-review] [data-segments] { border-radius: var(--radius-container, 1.25rem) !important; }
+:root:root:root:root [data-el-review] [data-segments] button { border-radius: var(--radius-control, 1.25rem) !important; }
 `;
 export const styles = {
   page: { padding: "clamp(16px,3%,24px)", color: "var(--text-standard,var(--neutral-12))", overflow: "auto", height: "100%", fontSize: ".8125rem", lineHeight: 1.5 },

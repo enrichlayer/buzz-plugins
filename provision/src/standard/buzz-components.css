@@ -75,9 +75,15 @@
 :root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-setup],[data-el-provision],[data-el-choice],[data-el-annotation],[data-el-theme-settings]) :is(button,a) > svg[aria-hidden="true"]:where([data-el-provision], [data-el-provision] *) {
   vertical-align: middle; flex: none; align-self: center;
 }
-:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(button,input,textarea,select,article):where([data-el-provision], [data-el-provision] *),
-:root:root:root button[data-el-annotation]:where([data-el-provision], [data-el-provision] *), :root:root:root [data-el-annotation="editor"]:where([data-el-provision], [data-el-provision] *) { border-radius:0 !important; }
-:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear]) :is(.el-file-picker summary,.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]):where([data-el-provision], [data-el-provision] *) { border-radius:0 !important; }
+/* Buzz owns corner shape: buttons, fields and containers take its radius tokens. Full-width rows and handles are
+ * buttons without a button's shape, so they keep the corners their own view gives them. */
+:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) button:where(:not(.el-review-line-action,.el-drag,.el-issue-row,.el-review-list-item,.el-card-title,.el-file-options button)):where([data-el-provision], [data-el-provision] *),
+:root:root:root button[data-el-annotation]:where([data-el-provision], [data-el-provision] *) { border-radius:var(--radius-capsule,2.125rem) !important; }
+:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(input,textarea,select):where([data-el-provision], [data-el-provision] *) { border-radius:var(--radius-control,1.25rem) !important; }
+:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) article:where([data-el-provision], [data-el-provision] *),
+:root:root:root [data-el-annotation="editor"]:where([data-el-provision], [data-el-provision] *) { border-radius:var(--radius-container,1.25rem) !important; }
+:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear]) :is(.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]):where([data-el-provision], [data-el-provision] *) { border-radius:var(--radius-container,1.25rem) !important; }
+:root:root:root :is([data-el-review],[data-el-plugin],[data-el-linear]) .el-file-picker summary:where([data-el-provision], [data-el-provision] *) { border-radius:var(--radius-control,1.25rem) !important; }
 :root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments):where([data-el-provision], [data-el-provision] *) { border-radius:0.5rem !important; }
 :root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) button:where([data-el-provision], [data-el-provision] *) { border-radius:4px !important; }
 
@@ -141,7 +147,7 @@
   outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px;
 }
 :root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice):where([data-el-provision], [data-el-provision] *) {
-  box-sizing:border-box; padding:1rem; border:1px solid var(--border); border-radius:0;
+  box-sizing:border-box; padding:1rem; border:1px solid var(--border); border-radius:var(--radius-container,1.25rem);
   background:var(--neutral-2); color:var(--neutral-12); font-size:0.875rem; line-height:1.45;
 }
 :root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice):is([role=alert],[data-el-notice=alert]):where([data-el-provision], [data-el-provision] *) {
@@ -163,7 +169,7 @@
 :root:root:root :is(a,button)[data-el-action]:where([data-el-provision], [data-el-provision] *) {
   display:inline-flex; align-items:center; justify-content:center; gap:0.5rem;
   max-width:100%; white-space:normal; overflow-wrap:anywhere;
-  min-height:var(--el-control-min-height,calc(0.25rem * 9)); border-radius:0;
+  min-height:var(--el-control-min-height,calc(0.25rem * 9)); border-radius:var(--radius-capsule,2.125rem);
   cursor:pointer;
   transition:background-color 200ms, border-color 200ms, color 200ms, box-shadow 200ms;
 }

@@ -24,8 +24,8 @@ const digest = (css: string) => createHash("sha256").update(css).digest("hex").s
 const CHOICE = "427ad36e9df62acb";
 const CHOICE_AND_COMPONENTS = "c5cc778f7af6c48f";
 const QUESTION_CARD = "7a237c9fc7a6f297";
-/** CHOICE_CSS as it is now: 1.0.2's without the coloured edge on the question shortcut, and with Buzz's own list. */
-const CHOICE_NOW = "a0d878392ffc8dac";
+/** CHOICE_CSS as it is now: 1.0.2's without the coloured edge on the question shortcut, with Buzz's own list and corner radii. */
+const CHOICE_NOW = "a5b0723bf7d5b086";
 
 test("the re-recorded snapshots are the 1.0.2 snapshots without their <style> elements", () => {
   assert.deepEqual(Object.keys(snapshots), Object.keys(perViewStyles));

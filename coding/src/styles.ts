@@ -18,6 +18,9 @@ export const CHOICE_CSS = `
 [data-el-choice] .el-choice-options button:not([data-selected="true"]) { background: transparent; }
 [data-el-choice] .el-choice-options button:hover:not(:disabled):not([data-selected="true"]) { background: var(--neutral-4); }
 [data-el-choice] .el-choice-options button:focus-visible { z-index: 1; outline-offset: 0; }
+/* Segmented controls: Buzz's corners, where the shared component styles draw a square-cornered track. */
+:root:root:root:root [data-el-choice] :is(.el-choice-options, .el-choice-tabs) { border-radius: var(--radius-container, 1.25rem) !important; }
+:root:root:root:root [data-el-choice] :is(.el-choice-options, .el-choice-tabs) button { border-radius: var(--radius-control, 1.25rem) !important; }
 .el-work-plan { min-width:0; max-width:100%; color:var(--neutral-12); font:inherit; }
 .el-work-plan summary { padding:6px 2px; cursor:pointer; overflow-wrap:anywhere; }
 .el-work-plan summary:focus-visible { outline:2px solid var(--border-focus); }
