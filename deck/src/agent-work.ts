@@ -213,7 +213,7 @@ export function createAgentWork(rt: DeckRuntime) {
     },
     focus: (tab: string) => act(`focus:${tab}`, "Going to the session", { op: "focus", tab }, () => ({ message: "Shown in Rex." })),
     open: (repository: string, label: string, profile: string | null, brief: string) => act("open", "Opening", { op: "open", repository, label, profile, brief },
-      (value) => ({ message: `Opened ${text(value.label, 80) ?? label} with profile ${text(value.profile, 80) ?? "unknown"}. It appears in Fleet once it has started.`, tab: text(value.tab, 64) ?? undefined })),
+      (value) => ({ message: `Opened ${text(value.label, 80) ?? label} with profile ${text(value.profile, 80) ?? "unknown"}. ${value.started === true ? "It has started." : "It has not started yet: answer what it asks in its tab."}`, tab: text(value.tab, 64) ?? undefined })),
   };
 }
 export type AgentWork = ReturnType<typeof createAgentWork>;

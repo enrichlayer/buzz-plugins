@@ -190,14 +190,48 @@ test("focus: the tab, then the person's own Rex window; a closed or personal tab
 
 test("open: the brief follows -- so it cannot be an option; an exact refusal comes back", async (t) => {
   let answer = json({ data: { launched: true, sessionLabel: "dev-1", profile: "team", target: block("a") } });
-  const { ask, ran, root } = world(t, { "el-claude": () => answer });
+  const { ask, ran, record, root } = world(t, { "el-claude": () => answer });
+  record("a", tabRecord(block("a"), join(root, "tools")));
   const request = { op: "open", repository: "tools", label: "dev-1", profile: null, brief: "--dry-run $(touch x); `id`" };
-  assert.deepEqual(await ask(request), { label: "dev-1", profile: "team", tab: block("a") });
+  assert.deepEqual(await ask(request), { label: "dev-1", profile: "team", tab: block("a"), started: true });
   assert.deepEqual(ran("el-claude"), [["tabs", "open", "--label", "dev-1", "--cwd", join(root, "tools"), "--", request.brief]]);
   await ask({ ...request, profile: "team" });
   assert.deepEqual(ran("el-claude")[1].slice(6, 9), ["--profile", "team", "--"]);
   answer = json({ error: "A Rex session labelled 'dev-1' already exists. Route the work to it, or pass another --label." }, 1);
   await assert.rejects(ask(request), { message: "A Rex session labelled 'dev-1' already exists. Route the work to it, or pass another --label." });
+});
+
+test("open: a session counts as started once it records itself; a tab that closed first is a failure", async (t) => {
+  let tabState = "open", reads = 0, waits = 0;
+  const { ports, ask, record, ran, progress, root } = world(t, {
+    "el-claude": () => json({ data: { launched: true, sessionLabel: "dev-1", profile: "team", target: block("a") } }),
+    open: () => json({}),
+    rex: (args) => {
+      if (args[0] === "client") return json({ clients: [{ client_id: "client:app", info: { kind: "app" }, connection_state: "connected", principal: { transport: "unix", uid: 501 } }] });
+      if (args[0] !== "api") return json({});
+      reads += 1;
+      if (tabState === "silent") return { code: 1, stdout: "", stderr: "Error: server is busy" };
+      return json({ results: [tabState === "open" ? { query: block("a"), status: "resolved", target: { kind: "block", session_id: SESSION, window_id: WINDOW } } : { query: block("a"), status: "not_found" }] });
+    },
+  });
+  const request = { op: "open", repository: "tools", label: "dev-1", profile: null, brief: "x" };
+  ports.wait = async () => { waits += 1; };
+  tabState = "closed";
+  await assert.rejects(ask(request), /Claude exited before the session started\. Profile team may not trust this folder yet/);
+  assert.equal(waits, 0);
+  // Still at a question after every read: the tab is shown, and the answer says it has not started.
+  tabState = "open";
+  assert.equal((await ask(request)).started, false);
+  assert.deepEqual(ran("rex").filter((args) => args[0] === "focus"), [["focus", "-s", SESSION, block("a")]]);
+  // Rex not answering is not a closed tab, and not being able to show it is not a failed start.
+  tabState = "silent";
+  assert.equal((await ask(request)).started, false);
+  assert.equal(progress.at(-1), "Error: server is busy");
+  // It records itself during the second wait.
+  tabState = "open"; reads = 0; waits = 0;
+  ports.wait = async () => { waits += 1; if (waits === 2) record("a", tabRecord(block("a"), join(root, "tools"))); };
+  assert.equal((await ask(request)).started, true);
+  assert.deepEqual([waits, reads], [2, 2]);
 });
 
 test("The program: arguments and malformed requests exit 2 with nothing on stdout", () => {

@@ -23,6 +23,9 @@ export const MAX_PER_HOLDER = 60;
 const MAX_REQUEST = 65_536;
 const MAX_FOLDERS = 200;
 const MAX_BRIEF = 8_000;
+/** How often, and how far apart, a new session is looked for before its tab is shown to the person: about a minute. */
+const START_READS = 30;
+const START_READ_MS = 2_000;
 const MAX_OUTPUT = 64 * 1024 * 1024;
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -100,7 +103,7 @@ const running = new Set();
 export function defaultPorts(emit = () => {}) {
   const root = process.env.ENRICHLAYER_REPOSITORIES || join(homedir(), "git", "enrichlayer");
   return {
-    root, run: runProgram, attachDetached, progress: (text) => emit({ progress: text }), now: () => Date.now(), platform: process.platform, uid: process.getuid?.(),
+    root, run: runProgram, attachDetached, progress: (text) => emit({ progress: text }), now: () => Date.now(), wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)), platform: process.platform, uid: process.getuid?.(),
     ledger: process.env.EL_CLAUDE_TAB_LEDGER_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "el-claude", "tabs"),
     profiles: join(homedir(), ".claude-profiles"),
   };
@@ -333,6 +336,11 @@ async function listSessions({ folders }, ports) {
 async function focusTab({ tab }, ports) {
   const record = (await recordedTabs(ports)).find((row) => row.block === tab);
   if (!record || !await isEnrichLayerFolder(record.session.cwd, ports)) throw new Refusal("No Enrich Layer session is recorded for this tab. A new session records itself once it has started.");
+  await showTab(tab, ports);
+  return { focused: true };
+}
+/** Selects an open tab in Rex and in the person's own Rex window. */
+async function showTab(tab, ports) {
   const place = (await resolveBlocks([tab], ports)).get(tab);
   if (!place) throw new Refusal("This session has no open Rex tab.");
   await rex(["focus", "-s", place.session_id, tab], ports);
@@ -345,7 +353,7 @@ async function focusTab({ tab }, ports) {
     try {
       await rex(["-C", app.client_id, "do", "session.select", `session_id=${place.session_id}`, `window_id=${place.window_id}`, "--json"], ports);
       await showRex(ports);
-      return { focused: true };
+      return;
     } catch (error) { failure = error; }
   }
   throw failure;
@@ -361,7 +369,27 @@ async function openSession({ repository, label, profile, brief }, ports) {
   const answer = await ports.run("el-claude", ["tabs", "open", "--label", label, "--cwd", folder, ...(profile ? ["--profile", profile] : []), "--", brief], { cwd: folder, onLine: ports.progress });
   const data = parsed(answer.stdout)?.data;
   if (answer.code !== 0 || data?.launched !== true) throw new Refusal(commandReason(answer, "el-claude did not open the session."));
-  return { label: safeText(data.sessionLabel, 80), profile: safeText(data.profile, 80), tab: BLOCK_ID.test(data.target) ? data.target : null };
+  const opened = { label: safeText(data.sessionLabel, 80), profile: safeText(data.profile, 80), tab: BLOCK_ID.test(data.target) ? data.target : null };
+  return { ...opened, started: opened.tab !== null && await confirmStarted(opened, ports) };
+}
+/**
+ * el-claude reports a tab as launched once Rex has it. Claude can still stop there, for example to ask whether to trust
+ * the folder, and Rex closes the tab when Claude exits. A session has started once it has recorded itself. One that is
+ * still waiting is shown, because only the person can answer it.
+ */
+async function confirmStarted({ tab, profile }, ports) {
+  ports.progress("Waiting for the session to start");
+  for (let read = 0; read < START_READS; read += 1) {
+    if ((await recordedTabs(ports)).some((record) => record.block === tab)) return true;
+    // Rex not answering says nothing about the tab, so only its own answer that the tab is gone counts.
+    const open = await resolveBlocks([tab], ports).catch(() => null);
+    if (open && !open.has(tab)) {
+      throw new Refusal(`The tab opened, but Claude exited before the session started. Profile ${profile} may not trust this folder yet, or may need to sign in. Run Claude once in this folder with that profile, or choose another profile.`);
+    }
+    await ports.wait(START_READ_MS);
+  }
+  await showTab(tab, ports).catch((error) => ports.progress(safeText(error.message, 500)));
+  return false;
 }
 
 // ---------------------------------------------------------------- the program

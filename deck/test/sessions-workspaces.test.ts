@@ -256,10 +256,10 @@ test("Fleet: a session starts only when its name, folder and brief are given and
   assert.equal(only(page.requests, "open").length, 0);
   await page.click("Open dev-5-fix in tools");
   assert.match(page.content(), /The session was not opened.*a tab named dev-5-fix is already open\./);
-  answer = { result: { label: "dev-5-fix", profile: "claudetoo", tab: TAB } };
+  answer = { result: { label: "dev-5-fix", profile: "claudetoo", tab: TAB, started: false } };
   await page.click("Open dev-5-fix in tools");
   assert.deepEqual(only(page.requests, "open")[1], { op: "open", repository: "tools", label: "dev-5-fix", profile: null, brief: "Fix DEV-5; keep $(this) as text" });
-  assert.match(page.content(), /Opened dev-5-fix with profile claudetoo\./);
+  assert.match(page.content(), /Opened dev-5-fix with profile claudetoo\. It has not started yet: answer what it asks in its tab\./);
   await page.click("Go to session");
   assert.deepEqual(only(page.requests, "focus"), [{ op: "focus", tab: TAB }]);
 });
