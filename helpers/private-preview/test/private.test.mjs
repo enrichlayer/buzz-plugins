@@ -40,7 +40,7 @@ test("authorization, one-use pairing, viewer isolation, refresh, denial, and dis
   assert.equal((await call(cb)).status,400);
   let allowed=true;
   const send = t.mock.method(globalThis,"fetch",async(url,opts)=>{
-    assert.equal(opts.redirect,"error");
+    assert.equal(opts.redirect,"manual");
     if(url.endsWith("/oauth/token")){
       assert.equal(opts.headers["CF-Access-Client-Secret"],"edge-only");
       return Response.json({access_token:"viewer",token_type:"Bearer",refresh_token:"refresh",expires_in:1});
@@ -75,6 +75,7 @@ test("authorization, one-use pairing, viewer isolation, refresh, denial, and dis
 test("Intercom uses the viewer's single-conversation tool and drops bodies and emails",async()=>{
   const send=async (url,opts)=>{
     assert.equal(url,"https://mcp.intercom.com/mcp");
+    assert.equal(opts.redirect,"manual");
     assert.equal(opts.headers.Authorization,"Bearer viewer");
     const req=JSON.parse(opts.body);
     if(req.method==="initialize")return Response.json({id:1,result:{protocolVersion:"2025-06-18"}});
@@ -86,4 +87,12 @@ test("Intercom uses the viewer's single-conversation tool and drops bodies and e
     {title:"example.org · Topic",provider:"Intercom",badge:"Closed",subtitle:""});
   for (const bad of ["../","123?x","https://other.com",123]) assert.equal(await preview("intercom","conversation",bad,"viewer",()=>assert.fail()),null);
   assert.equal(await preview("twenty","company",id,"viewer",async()=>Response.json({data:{company:{id:"other",name:"mismatch"}}})),null);
+});
+test("provider redirects cannot forward viewer credentials or produce a card",async()=>{
+  const redirect=async (_url,opts)=>{
+    assert.equal(opts.redirect,"manual");
+    return Response.redirect("https://example.org/",307);
+  };
+  assert.equal(await preview("twenty","company",id,"viewer",redirect),null);
+  await assert.rejects(preview("intercom","conversation","123","viewer",redirect),/Intercom refused/);
 });

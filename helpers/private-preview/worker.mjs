@@ -8,8 +8,9 @@ const headers = {"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-C
 const message = (body,status=400) => new Response(body,{status,headers});
 const json = (value,status=200) => Response.json(value,{status,headers});
 const callback = name => origin + "/callback/" + name;
+// Workers supports manual redirect handling. Reject every non-2xx response before reading credentials.
 async function exchange(p, fields) {
-  const res = await fetch(p.token, {method:"POST",redirect:"error",headers:p.headers,
+  const res = await fetch(p.token, {method:"POST",redirect:"manual",headers:p.headers,
     body:new URLSearchParams({client_id:p.client_id,...fields}),signal:AbortSignal.timeout(10000)});
   if (!res.ok) throw Error("Denied");
   const data = await res.json();

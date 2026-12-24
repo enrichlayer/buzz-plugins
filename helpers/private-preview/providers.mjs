@@ -22,7 +22,7 @@ export function valid(name, kind, id) {
 }
 async function conversation(id, headers, send) {
   async function call(method, params, seq) {
-    const res = await send(intercom + "/mcp", { method: "POST", headers, redirect: "error",
+    const res = await send(intercom + "/mcp", { method: "POST", headers, redirect: "manual",
       signal: AbortSignal.timeout(10000), body: JSON.stringify({jsonrpc:"2.0",id:seq,method,params}) });
     if (!res.ok) throw Error("Intercom refused");
     const session = res.headers.get("mcp-session-id");
@@ -57,7 +57,7 @@ export async function preview(name, kind, id, token, send = fetch) {
   const path = kind === "opportunity" ? "opportunities" : collection;
   const fields = {company:"id,name",opportunity:"id,name,stage",interaction:"id,name,interactionType"}[kind];
   const res = await send(crm + "/rest/" + path + "/" + id + "?depth=0&fields=" + fields,
-    {headers,redirect:"error",signal:AbortSignal.timeout(10000)});
+    {headers,redirect:"manual",signal:AbortSignal.timeout(10000)});
   if (!res.ok) return null;
   const item = (await res.json()).data?.[kind];
   if (item?.id !== id || !text(item.name)) return null;
