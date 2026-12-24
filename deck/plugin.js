@@ -16760,12 +16760,29 @@ function createAgentWork(rt) {
 			return null;
 		}
 	}
-	const preview = (value) => value.ready === true && typeof value.url === "string" && value.url.startsWith("https://") ? {
-		message: "The preview answered el-git’s check.",
-		url: value.url
-	} : {
-		message: text(value.reason, 1e3) ?? "The preview is not ready.",
-		notReady: true
+	/** The app each workspace's preview was started with here; el-git remembers it only once the preview is verified. */
+	const apps = /* @__PURE__ */ new Map();
+	const previewOf = (op, checkout, id) => {
+		const app = apps.get(id);
+		return {
+			op,
+			checkout,
+			workspace: id,
+			...app ? { app } : {}
+		};
+	};
+	const preview = (value) => {
+		const url = typeof value.url === "string" && value.url.startsWith("https://") ? value.url : void 0;
+		if (value.ready === true && url) return {
+			message: "The preview answered el-git’s check.",
+			url
+		};
+		return {
+			message: text(value.reason, 1e3) ?? "The preview is not ready.",
+			notReady: true,
+			url,
+			apps: strings(value.apps)
+		};
 	};
 	return {
 		/** Redraws the calling component when anything here changes. */
@@ -16788,16 +16805,12 @@ function createAgentWork(rt) {
 		dismiss(key) {
 			if (!actions.get(key)?.busy && actions.delete(key)) changed();
 		},
-		checkPreview: (checkout, row) => act(`workspace:${row.id}`, "Checking the preview", {
-			op: "preview",
-			checkout,
-			workspace: row.id
-		}, preview),
-		servePreview: (checkout, row) => act(`workspace:${row.id}`, "Starting the preview", {
-			op: "serve",
-			checkout,
-			workspace: row.id
-		}, preview),
+		checkPreview: (checkout, row) => act(`workspace:${row.id}`, "Checking the preview", previewOf("preview", checkout, row.id), preview),
+		/** Starts a workspace's preview, of the app a person chose when its repository has several. */
+		servePreview(checkout, row, app) {
+			if (app) apps.set(row.id, app);
+			return act(`workspace:${row.id}`, "Starting the preview", previewOf("serve", checkout, row.id), preview);
+		},
 		attach: (checkout, row, agent) => act(`workspace:${row.id}`, "Attaching", {
 			op: "attach",
 			checkout,
@@ -19345,16 +19358,22 @@ function createWorkspacesView(rt, ui, work, { Button, TextEntry, Tabs }) {
 			if (action.busy) waiting.current = true;
 			else if (waiting.current) {
 				waiting.current = false;
-				if (url) link.current?.click();
+				if (url && !action.result?.notReady) link.current?.click();
 			}
 		}, [action.busy, url]);
 		const target = row.issue ?? row.branch ?? row.alias;
-		return h("div", { className: "el-agent-outcome" }, h("p", { role: action.error ? "alert" : "status" }, action.busy ? `${action.progress}…` : action.error ?? h(React.Fragment, null, action.result?.notReady ? "No preview: " : null, action.result?.message)), h("div", { className: "el-agent-actions" }, url ? h("a", {
+		const apps = action.result?.apps ?? [];
+		const lead = !action.result?.notReady || apps.length ? null : url ? "The preview is running, but el-git found a problem: " : "No preview: ";
+		return h("div", { className: "el-agent-outcome" }, h("p", { role: action.error ? "alert" : "status" }, action.busy ? `${action.progress}…` : action.error ?? h(React.Fragment, null, lead, action.result?.message)), h("div", { className: "el-agent-actions" }, url ? h("a", {
 			ref: link,
 			href: url,
 			target: "_blank",
 			rel: "noreferrer"
-		}, `Preview of ${target}`) : null, action.result?.notReady ? h(Button, { onClick: () => void work.servePreview(checkout, row) }, `Start the preview of ${target}`) : null, action.busy ? null : h(Button, {
+		}, `Preview of ${target}`) : null, apps.map((app) => h(Button, {
+			key: app,
+			"aria-label": `Preview ${app} of ${target}`,
+			onClick: () => void work.servePreview(checkout, row, app)
+		}, app)), action.result?.notReady && !url && !apps.length ? h(Button, { onClick: () => void work.servePreview(checkout, row) }, `Start the preview of ${target}`) : null, action.busy ? null : h(Button, {
 			"aria-label": `Dismiss the result for ${target}`,
 			onClick: () => work.dismiss(`workspace:${row.id}`)
 		}, "Dismiss")));

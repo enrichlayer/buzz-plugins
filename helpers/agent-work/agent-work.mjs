@@ -63,7 +63,7 @@ function parsed(text) { try { return JSON.parse(text); } catch { return null; } 
 export function commandReason({ stdout = "", stderr = "" }, fallback) {
   for (const text of [stdout, stderr]) {
     const value = parsed(text);
-    const reason = value?.data?.detail ?? (typeof value?.error === "string" ? value.error : value?.error?.message);
+    const reason = value?.data?.detail ?? value?.meta?.detail ?? (typeof value?.error === "string" ? value.error : value?.error?.message);
     if (typeof reason === "string" && reason.trim()) return safeText(reason);
   }
   return safeText(stderr) || safeText(stdout) || fallback;
@@ -111,6 +111,8 @@ export function defaultPorts(emit = () => {}) {
 
 // ---------------------------------------------------------------- requests
 
+/** An app of a repository, as el-git names it. */
+const APP = /^[a-z][a-z0-9-]*$/;
 const isString = (value, limit) => typeof value === "string" && value.length <= limit && !value.includes("\0");
 const FIELDS = {
   checkout: (value) => FACTORY_CHECKOUTS.includes(value),
@@ -121,15 +123,16 @@ const FIELDS = {
   folders: (value) => Array.isArray(value) && value.length <= MAX_FOLDERS && value.every((folder) => isString(folder, 1_024) && isAbsolute(folder)),
   tab: (value) => isString(value, 64) && BLOCK_ID.test(value),
   label: (value) => isString(value, 60) && LABEL.test(value),
+  app: (value) => isString(value, 40) && APP.test(value),
   agent: (value) => value === "claude" || value === "codex",
   profile: (value) => value === null || (isString(value, 64) && PROFILE.test(value)),
   brief: (value) => isString(value, MAX_BRIEF) && value.trim().length > 0,
 };
-/** Each operation and the fields it needs: exactly these, no others. */
+/** Each operation, the fields it needs and those it may also take: no others. */
 export const OPERATIONS = {
   workspaces: { fields: ["checkout", "everyone"], run: listWorkspaces },
-  preview: { fields: ["checkout", "workspace"], run: checkPreview },
-  serve: { fields: ["checkout", "workspace"], run: servePreview },
+  preview: { fields: ["checkout", "workspace"], optional: ["app"], run: checkPreview },
+  serve: { fields: ["checkout", "workspace"], optional: ["app"], run: servePreview },
   attach: { fields: ["checkout", "workspace", "agent"], run: attachWorkspace },
   start: { fields: ["checkout", "issue"], run: startWorkspace },
   sessions: { fields: ["folders"], run: listSessions },
@@ -142,10 +145,10 @@ export function parseRequest(text) {
   if (typeof request !== "object" || request === null || Array.isArray(request)) throw new BadRequest("The request must be one JSON object.");
   const { op, ...fields } = request;
   if (typeof op !== "string" || !Object.hasOwn(OPERATIONS, op)) throw new BadRequest("Unknown operation.");
-  const wanted = OPERATIONS[op].fields;
-  const unknown = Object.keys(fields).find((name) => !wanted.includes(name));
+  const { fields: wanted, optional = [] } = OPERATIONS[op];
+  const unknown = Object.keys(fields).find((name) => !wanted.includes(name) && !optional.includes(name));
   if (unknown !== undefined) throw new BadRequest(`Operation ${op} does not take that field.`);
-  for (const name of wanted) if (!Object.hasOwn(fields, name) || !FIELDS[name](fields[name])) throw new BadRequest(`Operation ${op} needs a valid ${name}.`);
+  for (const name of [...wanted, ...optional.filter((name) => Object.hasOwn(fields, name))]) if (!Object.hasOwn(fields, name) || !FIELDS[name](fields[name])) throw new BadRequest(`Operation ${op} needs a valid ${name}.`);
   return { op, ...fields };
 }
 export async function handle(text, ports) {
@@ -179,7 +182,8 @@ async function checkoutFolder(name, ports) {
 
 async function elGit(args, folder, ports, onLine) {
   const answer = await ports.run("el-git", ["factory", "workspace", ...args], { cwd: folder, onLine });
-  return { ...answer, data: parsed(answer.stdout)?.data ?? null };
+  const value = parsed(answer.stdout);
+  return { ...answer, data: value?.data ?? null, meta: value?.meta ?? null };
 }
 async function readSessions(args, folder, ports) {
   const answer = await elGit(["sessions", ...args, "--json"], folder, ports);
@@ -224,9 +228,10 @@ export function previewUrl(value) {
   const url = new URL(value);
   return url.protocol === "https:" && !url.username && !url.password && !url.port && url.hostname.endsWith(".enrichlayer.com") ? url.href : null;
 }
-async function checkPreview({ checkout, workspace }, ports) {
+const forApp = (app) => app === undefined ? [] : ["--app", app];
+async function checkPreview({ checkout, workspace, app }, ports) {
   const folder = await checkoutFolder(checkout, ports);
-  const answer = await elGit(["preview-check", "--workspace", workspace, "--json"], folder, ports);
+  const answer = await elGit(["preview-check", "--workspace", workspace, ...forApp(app), "--json"], folder, ports);
   if (answer.data?.workspaceId !== workspace) throw new Refusal(commandReason(answer, "el-git could not check the preview."));
   const url = previewUrl(answer.data.url);
   if (answer.data.ok === true && url) return { ready: true, url };
@@ -234,13 +239,23 @@ async function checkPreview({ checkout, workspace }, ports) {
   const failed = layers.find((layer) => layer?.outcome === "fail") ?? layers.find((layer) => layer?.outcome !== "pass");
   return { ready: false, reason: safeText(failed?.detail, 1_000) || "The preview did not pass el-git's check." };
 }
-async function servePreview({ checkout, workspace }, ports) {
+/** The apps el-git asks to choose from when a repository has several and it knows of none for the workspace. */
+export function appChoices(detail) {
+  const listed = typeof detail === "string" ? /--app <([a-z0-9|-]+)>/.exec(detail)?.[1] : undefined;
+  return listed ? listed.split("|").filter(FIELDS.app) : [];
+}
+/** Starts the preview. el-git reports what came of it in `meta`: verified, served with a problem its check found, or refused. */
+async function servePreview({ checkout, workspace, app }, ports) {
   const folder = await checkoutFolder(checkout, ports);
   await requireMine(workspace, folder, ports);
   ports.progress("Starting the preview");
-  const answer = await elGit(["serve", "--workspace", workspace], folder, ports, ports.progress);
-  const url = previewUrl(answer.data?.preview?.url);
-  if (answer.code === 0 && answer.data?.outcome === "served" && url) return { ready: true, url };
+  const answer = await elGit(["serve", "--workspace", workspace, ...forApp(app)], folder, ports, ports.progress);
+  const { outcome, detail, preview } = answer.meta ?? {};
+  const url = previewUrl(preview?.url);
+  if (answer.code === 0 && outcome === "served" && url) return { ready: true, url };
+  if (outcome === "unverified" && url) return { ready: false, url, reason: safeText(typeof detail === "string" ? detail.replace(/^preview NOT verified at \S+: /, "") : "", 1_000) || "el-git could not verify it." };
+  const apps = app === undefined ? appChoices(detail) : [];
+  if (apps.length) return { ready: false, reason: "This repository has several apps. Choose the one to preview.", apps };
   throw new Refusal(commandReason(answer, "el-git did not start the preview."));
 }
 async function startWorkspace({ checkout, issue }, ports) {

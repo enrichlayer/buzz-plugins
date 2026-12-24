@@ -175,6 +175,24 @@ test("Factory workspaces: a preview opens once el-git verified it, or its reason
   assert.ok(page.main.querySelector(`a[href="${url}"]`));
 });
 
+test("Factory workspaces: a repository with several apps asks which, and a preview with a problem is offered but not opened", async (t) => {
+  const url = "https://preview.enrichlayer.test/dev-101";
+  const page = await open(t, "Factory workspaces", helper({
+    preview: () => ({ result: { ready: false, reason: "the dev server did not answer" } }),
+    serve: (request) => ({ result: request.app ? { ready: false, url, reason: "/ shows 2 runtime error(s)" } : { ready: false, reason: "Choose the one to preview.", apps: ["marketing", "control-panel"] } }),
+  }));
+  await page.click("Open preview of DEV-101, aaaa");
+  await page.click("Start the preview of DEV-101");
+  assert.match(page.content(), /Choose the one to preview/);
+  assert.doesNotMatch(page.content(), /No preview: Choose/);
+  await page.click("Preview marketing of DEV-101");
+  assert.deepEqual(only(page.requests, "serve").at(-1), { op: "serve", checkout: "tools", workspace: MINE.id, app: "marketing" });
+  assert.match(page.content(), /The preview is running, but el-git found a problem: \/ shows 2 runtime error/);
+  assert.ok(page.main.querySelector(`a[href="${url}"]`));
+  await page.click("Open preview of DEV-101, aaaa");
+  assert.deepEqual(only(page.requests, "preview").at(-1), { op: "preview", checkout: "tools", workspace: MINE.id, app: "marketing" }, "the check asks about the app that was started");
+});
+
 test("Factory workspaces: attach names the workspace and shows a refusal word for word", async (t) => {
   const refusal = "This workspace is held by person:7. It was left as it is.";
   const page = await open(t, "Factory workspaces", helper({ attach: () => ({ refusal }) }));

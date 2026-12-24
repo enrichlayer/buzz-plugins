@@ -37,7 +37,8 @@ source last observed it, and whether that is current, stale or unavailable. Use 
   name, folder, profile and brief you give.
 - Factory workspaces lists the workspaces el-git reports for a checkout, yours or everyone's. Attach opens the
   workspace's agent, Claude or Codex, in Rex; Open preview opens its preview once el-git has verified it, or says why there is none and
-  offers to start it. A workspace someone else holds is shown with its holder and no controls. Start takes an issue.
+  offers to start it. When the repository has several apps, it asks which one. A preview that runs with a problem keeps
+  its link beside what el-git found. A workspace someone else holds is shown with its holder and no controls. Start takes an issue.
   Reading the list takes a minute or two: the last one stays, with the time it was read, until the new one is there.
 - Setup health and the Setup wizard offer Open readiness, which opens EL Hub's readiness page, when EL Hub is there.
   Without EL Hub, Operator works the same, without that button.

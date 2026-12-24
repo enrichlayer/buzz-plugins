@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BadRequest, commandReason, defaultPorts, handle, MAX_PER_HOLDER, MAX_ROWS, OPERATIONS, parseRequest, previewUrl, Refusal, safeText } from "../agent-work.mjs";
+import { BadRequest, appChoices, commandReason, defaultPorts, handle, MAX_PER_HOLDER, MAX_ROWS, OPERATIONS, parseRequest, previewUrl, Refusal, safeText } from "../agent-work.mjs";
 
 const HELPER = fileURLToPath(new URL("../agent-work.mjs", import.meta.url));
 const INSTALL = fileURLToPath(new URL("../install.sh", import.meta.url));
@@ -137,11 +137,25 @@ test("preview: the verified address, or the layer that failed; serve needs el-gi
   assert.deepEqual(await ask({ op: "preview", checkout: "tools", workspace: id("a") }), { ready: false, reason: "the dev server did not answer" });
   answer = json({ error: "no such workspace" }, 1);
   await assert.rejects(ask({ op: "preview", checkout: "tools", workspace: id("a") }), /no such workspace/);
-  answer = json({ data: { outcome: "served", preview: { url } } });
+  assert.deepEqual(ran("el-git").at(-1), ["factory", "workspace", "preview-check", "--workspace", id("a"), "--json"]);
+  // The shapes el-git 2.27.49 answered with: the workspace's record in `data`, what came of the start in `meta`.
+  const served = (meta, code = 0) => json({ data: { workspaceId: id("a"), state: "active" }, meta }, code);
+  answer = served({ outcome: "served", detail: "preview verified", app: "marketing", preview: { url } });
   assert.deepEqual(await ask({ op: "serve", checkout: "tools", workspace: id("a") }), { ready: true, url });
-  answer = json({ data: { outcome: "unverified", detail: "a route answered 500", preview: { url } } }, 1);
-  await assert.rejects(ask({ op: "serve", checkout: "tools", workspace: id("a") }), /a route answered 500/);
+  answer = served({ outcome: "unverified", detail: `preview NOT verified at ${url}: / shows 2 runtime error(s)`, preview: { url } }, 1);
+  assert.deepEqual(await ask({ op: "serve", checkout: "tools", workspace: id("a") }), { ready: false, url, reason: "/ shows 2 runtime error(s)" });
   assert.deepEqual(ran("el-git").at(-1), ["factory", "workspace", "serve", "--workspace", id("a")]);
+  answer = served({ outcome: "refused", detail: "serve will not guess among the repository's 2 apps; run it once with --app <marketing|control-panel>, and later serve", app: null }, 1);
+  assert.deepEqual(await ask({ op: "serve", checkout: "tools", workspace: id("a") }), { ready: false, reason: "This repository has several apps. Choose the one to preview.", apps: ["marketing", "control-panel"] });
+  await assert.rejects(ask({ op: "serve", checkout: "tools", workspace: id("a"), app: "marketing" }), /will not guess/);
+  assert.deepEqual(ran("el-git").at(-1), ["factory", "workspace", "serve", "--workspace", id("a"), "--app", "marketing"]);
+  answer = served({ outcome: "refused", detail: "the workspace is closed" }, 1);
+  await assert.rejects(ask({ op: "serve", checkout: "tools", workspace: id("a") }), /the workspace is closed/);
+  answer = json({ data: { workspaceId: id("a"), ok: true, url } });
+  await ask({ op: "preview", checkout: "tools", workspace: id("a"), app: "marketing" });
+  assert.deepEqual(ran("el-git").at(-1), ["factory", "workspace", "preview-check", "--workspace", id("a"), "--app", "marketing", "--json"]);
+  for (const app of ["--output", "a b", "", null, 3]) await assert.rejects(ask({ op: "serve", checkout: "tools", workspace: id("a"), app }), BadRequest);
+  assert.deepEqual(appChoices(null), []);
   for (const bad of ["http://a.enrichlayer.com", "https://enrichlayer.com.evil.test", "https://u:p@a.enrichlayer.com", "javascript:alert(1)", null]) assert.equal(previewUrl(bad), null);
 });
 

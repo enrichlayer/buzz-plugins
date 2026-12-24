@@ -95,15 +95,18 @@ export function createWorkspacesView(rt: DeckRuntime, ui: DeckParts, work: Agent
     const waiting = useRef(false);
     useEffect(() => {
       if (action.busy) waiting.current = true;
-      else if (waiting.current) { waiting.current = false; if (url) link.current?.click(); }
+      else if (waiting.current) { waiting.current = false; if (url && !action.result?.notReady) link.current?.click(); }
     }, [action.busy, url]);
     const target = row.issue ?? row.branch ?? row.alias;
+    const apps = action.result?.apps ?? [];
+    const lead = !action.result?.notReady || apps.length ? null : url ? "The preview is running, but el-git found a problem: " : "No preview: ";
     return h("div", { className: "el-agent-outcome" },
       h("p", { role: action.error ? "alert" : "status" },
-        action.busy ? `${action.progress}…` : action.error ?? h(React.Fragment, null, action.result?.notReady ? "No preview: " : null, action.result?.message)),
+        action.busy ? `${action.progress}…` : action.error ?? h(React.Fragment, null, lead, action.result?.message)),
       h("div", { className: "el-agent-actions" },
         url ? h("a", { ref: link, href: url, target: "_blank", rel: "noreferrer" }, `Preview of ${target}`) : null,
-        action.result?.notReady ? h(Button, { onClick: () => void work.servePreview(checkout, row) }, `Start the preview of ${target}`) : null,
+        apps.map((app) => h(Button, { key: app, "aria-label": `Preview ${app} of ${target}`, onClick: () => void work.servePreview(checkout, row, app) }, app)),
+        action.result?.notReady && !url && !apps.length ? h(Button, { onClick: () => void work.servePreview(checkout, row) }, `Start the preview of ${target}`) : null,
         action.busy ? null : h(Button, { "aria-label": `Dismiss the result for ${target}`, onClick: () => work.dismiss(`workspace:${row.id}`) }, "Dismiss")));
   }
 

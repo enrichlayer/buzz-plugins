@@ -40,14 +40,14 @@ export type SessionReading = Readonly<{
 export type Reading<T> = Readonly<{ value: T | null; loading: boolean; error: string | null }>;
 /** Something a person asked for: while it runs, its progress; then its result or the exact reason it did not happen. */
 export type ActionState = Readonly<{ busy: boolean; progress: string; error: string | null; result: ActionResult | null }>;
-export type ActionResult = Readonly<{ message: string; url?: string | undefined; tab?: string | undefined; notReady?: boolean }>;
+export type ActionResult = Readonly<{ message: string; url?: string | undefined; tab?: string | undefined; notReady?: boolean; apps?: readonly string[] }>;
 
 /** The agents el-git can run in a workspace. */
 export type AttachAgent = "claude" | "codex";
 /** The helper's operations, as helpers/agent-work/agent-work.mjs accepts them. */
 type HelperRequest =
   | { op: "workspaces"; checkout: string; everyone: boolean }
-  | { op: "preview" | "serve"; checkout: string; workspace: string }
+  | { op: "preview" | "serve"; checkout: string; workspace: string; app?: string }
   | { op: "attach"; checkout: string; workspace: string; agent: AttachAgent }
   | { op: "start"; checkout: string; issue: string }
   | { op: "sessions"; folders: readonly string[] }
@@ -193,9 +193,17 @@ export function createAgentWork(rt: DeckRuntime) {
       return null;
     }
   }
-  const preview = (value: Readonly<Record<string, unknown>>): ActionResult => value.ready === true && typeof value.url === "string" && value.url.startsWith("https://")
-    ? { message: "The preview answered el-git’s check.", url: value.url }
-    : { message: text(value.reason, 1000) ?? "The preview is not ready.", notReady: true };
+  /** The app each workspace's preview was started with here; el-git remembers it only once the preview is verified. */
+  const apps = new Map<string, string>();
+  const previewOf = (op: "preview" | "serve", checkout: string, id: string): HelperRequest => {
+    const app = apps.get(id);
+    return { op, checkout, workspace: id, ...(app ? { app } : {}) };
+  };
+  const preview = (value: Readonly<Record<string, unknown>>): ActionResult => {
+    const url = typeof value.url === "string" && value.url.startsWith("https://") ? value.url : undefined;
+    if (value.ready === true && url) return { message: "The preview answered el-git’s check.", url };
+    return { message: text(value.reason, 1000) ?? "The preview is not ready.", notReady: true, url, apps: strings(value.apps) };
+  };
 
   return {
     /** Redraws the calling component when anything here changes. */
@@ -209,8 +217,12 @@ export function createAgentWork(rt: DeckRuntime) {
     setShowUnchecked(next: boolean): void { showUnchecked = next; changed(); },
     action: (key: string): ActionState | null => actions.get(key) ?? null,
     dismiss(key: string): void { if (!actions.get(key)?.busy && actions.delete(key)) changed(); },
-    checkPreview: (checkout: string, row: Workspace) => act(`workspace:${row.id}`, "Checking the preview", { op: "preview", checkout, workspace: row.id }, preview),
-    servePreview: (checkout: string, row: Workspace) => act(`workspace:${row.id}`, "Starting the preview", { op: "serve", checkout, workspace: row.id }, preview),
+    checkPreview: (checkout: string, row: Workspace) => act(`workspace:${row.id}`, "Checking the preview", previewOf("preview", checkout, row.id), preview),
+    /** Starts a workspace's preview, of the app a person chose when its repository has several. */
+    servePreview(checkout: string, row: Workspace, app?: string) {
+      if (app) apps.set(row.id, app);
+      return act(`workspace:${row.id}`, "Starting the preview", previewOf("serve", checkout, row.id), preview);
+    },
     attach: (checkout: string, row: Workspace, agent: AttachAgent) => act(`workspace:${row.id}`, "Attaching", { op: "attach", checkout, workspace: row.id, agent },
       (value) => ({ message: `Opened in the Rex session ${text(value.session, 80) ?? ""}.` })),
     async start(checkout: string, issue: string): Promise<boolean> {
