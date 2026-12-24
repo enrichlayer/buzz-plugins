@@ -1,6 +1,8 @@
 // The Operations views: Fleet (this machine's agent sessions), Dispatch (the task queue and its breaker), Team agents
 // (the team's sessions and their conflicts) and Local evidence sessions (Workbench).
 import type { FormEvent, ReactElement, ToggleEvent } from "react";
+import type { AgentControls } from "./agent-work-controls";
+import type { FleetSessions } from "./fleet-sessions";
 import type { FieldChangeEvent, FieldInputEvent, TableGroup } from "./elements";
 import { ISSUE_ID, OPERATION_ID, workbenchArgs } from "./operations";
 import type { DeckParts } from "./parts";
@@ -44,7 +46,7 @@ type WorkbenchProps = {
 };
 
 /** The Operations views, drawn with the runtime's React and the shared parts. */
-export function createOperationsViews(rt: DeckRuntime, ui: DeckParts) {
+export function createOperationsViews(rt: DeckRuntime, ui: DeckParts, { useFleetSessions, FleetSessionLinks, FleetSessionTools }: FleetSessions, { Button }: AgentControls) {
   const { React, h } = rt;
   const ChoiceList = createChoiceList(rt.ctx);
   const { Distribution } = rt.charts;
@@ -53,7 +55,8 @@ export function createOperationsViews(rt: DeckRuntime, ui: DeckParts) {
 
   function Fleet({ data, operation, onOpen, feedback, viewState }: { data: FleetSnapshot; operation: Operation | null; onOpen: (kind: string, session: FleetSession) => void; feedback: Feedback; viewState: ViewState }): ReactElement {
     const [query, setQuery] = useState("");
-    const loaded = list(data.sessions);
+    // Only sessions in Enrich Layer repositories (DEV-16638).
+    const { shown: loaded, held } = useFleetSessions(data);
     const sessions = loaded.filter((session) => matches(session, query));
     const active = sessions.filter((session) => session.active);
     const idle = sessions.filter((session) => !session.active);
@@ -84,8 +87,9 @@ export function createOperationsViews(rt: DeckRuntime, ui: DeckParts) {
             h("td", { title: cwd ?? "" }, folder ?? "—"),
             h("td", null, h(Time, { value: session.lastActivity })),
             h("td", null, h("div", { className: "el-deck-table-actions" },
-              h("button", { type: "button", disabled: operation?.busy, "aria-label": `Open folder for ${id ?? name}`, onClick: () => onOpen("open-cwd", session) }, "Open folder"),
-              h("button", { type: "button", disabled: operation?.busy, "aria-label": `Reveal transcript for ${id ?? name}`, onClick: () => onOpen("reveal-transcript", session) }, "Transcript"))));
+              h(FleetSessionLinks, { sessionId: id, name }),
+              h(Button, { disabled: operation?.busy, "aria-label": `Open folder for ${id ?? name}`, onClick: () => onOpen("open-cwd", session) }, "Open folder"),
+              h(Button, { disabled: operation?.busy, "aria-label": `Reveal transcript for ${id ?? name}`, onClick: () => onOpen("reveal-transcript", session) }, "Transcript"))));
         });
     }
     const groups: TableGroup[] = [
@@ -107,8 +111,9 @@ export function createOperationsViews(rt: DeckRuntime, ui: DeckParts) {
             ? `${formatNumber(activeCount)} active · ${formatNumber(windowCount)} of ${formatNumber(total)} sessions loaded. Search covers the loaded sessions.`
             : `${formatNumber(activeCount)} active · ${formatNumber(total)} sessions`,
           viewState !== "current" && data.generatedAt ? h(React.Fragment, null, " · Last observed ", h(Time, { value: data.generatedAt })) : null)) : null,
+      h(FleetSessionTools, { held }),
       feedback?.("fleet:*"),
-      emptyListStatus(sessions.length, loaded.length, unavailable, "No sessions match this filter.", "No agent sessions are reported."),
+      held && !loaded.length ? null : emptyListStatus(sessions.length, loaded.length, unavailable, "No sessions match this filter.", "No agent sessions are reported."),
       sessions.length ? h(Table, { label: "Fleet sessions", className: "el-deck-fleet", columns: ["Session", "Working folder", "Last activity", "Actions"], groups }) : null);
   }
 

@@ -43,6 +43,7 @@ export type TopicDefinition = Readonly<{
 export type ViewData = {
   usage: UsageSnapshot;
   fleet: FleetSnapshot;
+  "factory-workspaces": JsonObject;
   dispatch: DispatchSnapshot;
   mrs: MergeRequestsSnapshot;
   "setup-health": SetupHealthSnapshot;
@@ -85,6 +86,8 @@ export const TOPICS: readonly TopicDefinition[] = [
   dataView("fleet", { topic: "fleet", live: true, title: "Fleet", actions: ["fleet:*"],
     render: (data, page) => page.h(page.views.Fleet, { data, operation: page.operation, feedback: page.feedback, viewState: page.viewState,
       onOpen: (kind, session) => page.sidecar(`fleet:${kind}:${session.sessionId}`, "Open Fleet destination", "openFleet", { kind, session }) }) }),
+  dataView("factory-workspaces", { static: true, title: "Factory workspaces",
+    render: (_data, page) => page.h(page.views.FactoryWorkspaces, null) }),
   dataView("dispatch", { topic: "dispatch", title: "Dispatch", actions: ["*"],
     render: (data, page) => page.h(page.views.Dispatch, { data: { ...data, breaker: page.viewState === "current" ? data.breaker : "unknown" },
       operation: page.operation, feedback: page.feedback, onAccept: page.accept, onBreaker: page.breaker, exactIssue: page.workId }) }),
@@ -138,7 +141,7 @@ export const TOPICS: readonly TopicDefinition[] = [
     render: (_data, page) => page.h(page.views.Utilities, { operation: page.operation, feedback: page.feedback, onCli: page.cli }) }),
 ];
 export const TOPIC_GROUPS = [
-  { title: "Operations", ids: ["work", "work-threads", "task-dashboards", "dispatch", "fleet", "usage", "presence", "workbench"] },
+  { title: "Operations", ids: ["work", "work-threads", "task-dashboards", "dispatch", "fleet", "factory-workspaces", "usage", "presence", "workbench"] },
   { title: "Delivery", ids: ["mrs", "pipelines", "checks", "workflows", "visual-evidence"] },
   { title: "Diagnostics", ids: ["notifications", "agent-graph", "convergence-graph", "factory-durability", "sync"] },
   { title: "Setup & maintenance", ids: ["setup-health", "setup-wizard", "hygiene", "catalog", "utilities"] },

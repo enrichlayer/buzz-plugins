@@ -71,7 +71,8 @@
       { "id": "task-dashboard", "program": "enrichlayer-buzz-dashboard" },
       { "id": "workbench-cli", "program": "el-workbench" },
       { "id": "factory-workspace-timeline", "program": "enrichlayer-factory-workspace-timeline" },
-      { "id": "tools-mirror-head", "program": "enrichlayer-tools-mirror" }
+      { "id": "tools-mirror-head", "program": "enrichlayer-tools-mirror" },
+      { "id": "agent-work", "program": "enrichlayer-agent-work" }
     ]
   },
   "updates": { "defaultEnabled": false }

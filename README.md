@@ -824,3 +824,10 @@ remains enabled. Other communities do not invoke this helper.
 The current helper requires Control Panel attendance version 2. That feed
 accepts top-level updates with a nonempty Today section and treats check-outs
 separately. Install the matching helper when updating the plugin.
+
+Operator’s Factory workspaces view and Fleet’s session links need a local
+helper too: `sh helpers/agent-work/install.sh` installs
+`enrichlayer-agent-work` in `~/.local/bin`. It needs Node 22, `el-git`,
+`el-claude`, `rex` and the Enrich Layer checkouts in `~/git/enrichlayer`
+(or the folder in `ENRICHLAYER_REPOSITORIES`), accepts one JSON request with
+a fixed set of operations, and passes no tokens to Buzz.

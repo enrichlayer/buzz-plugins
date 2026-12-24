@@ -59,6 +59,8 @@ export type DeckProcessOptions = Readonly<{
   processId?: string;
   maxOutputLength?: number;
   signal?: AbortSignal | undefined;
+  /** Given each part of the output as it comes, for a program that reports its progress there. */
+  onOutput?: ((chunk: string) => void) | undefined;
 }>;
 
 /** The existing native sidecar owns account resolution, provider login and claim execution. */
@@ -315,7 +317,7 @@ export function createDeckController(host: Host): DeckController {
 }
 
 /** Run a bounded one-shot el-deck command with arguments appended after the reviewed declaration. */
-export async function runDeckProcess(host: Host, args: readonly string[], { input = "", timeoutMs = 30_000, processId = "deck-cli", maxOutputLength = 1_048_576, signal }: DeckProcessOptions = {}): Promise<string> {
+export async function runDeckProcess(host: Host, args: readonly string[], { input = "", timeoutMs = 30_000, processId = "deck-cli", maxOutputLength = 1_048_576, signal, onOutput }: DeckProcessOptions = {}): Promise<string> {
   if (!canSpawn(host)) throw new Error("This Buzz build cannot start the reviewed el-deck CLI process.");
   let stdout = "";
   let stderr = "";
@@ -346,6 +348,7 @@ export async function runDeckProcess(host: Host, args: readonly string[], { inpu
           if (stopped) return;
           if (stdout.length + chunk.length > maxOutputLength) { stop("The el-deck command exceeded its output bound."); return; }
           stdout += chunk;
+          onOutput?.(chunk);
         },
         onStderr(chunk: string) { stderr = `${stderr}${chunk}`.slice(-65_536); },
       });

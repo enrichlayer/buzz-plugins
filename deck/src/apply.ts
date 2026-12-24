@@ -3,6 +3,7 @@
 // page, the task dashboard and Workbench panels with the channel launcher, and the Factory message renderer.
 import type { JsonValue } from "@buzz/author";
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
+import { AGENT_WORK_CSS } from "./agent-work-styles";
 import { createDeckController } from "./controller";
 import { DASHBOARDS_CSS } from "./dashboard-styles";
 import { createFactoryNotice } from "./factory-notices";
@@ -34,7 +35,7 @@ export function apply(ctx: HostContext): void {
   const h = labelledCreateElement(React);
   // One stylesheet for the plugin, removed with it: the Operator's styles, then the shared component styles.
   const sheet = document.createElement("style");
-  sheet.textContent = DECK_CSS + BUZZ_COMPONENT_CSS + PAGE_RULES_CSS + DASHBOARDS_CSS;
+  sheet.textContent = DECK_CSS + BUZZ_COMPONENT_CSS + PAGE_RULES_CSS + DASHBOARDS_CSS + AGENT_WORK_CSS;
   document.head.appendChild(sheet);
   ctx.effect?.(() => () => sheet.remove());
   const host = ctx.host;
@@ -44,7 +45,7 @@ export function apply(ctx: HostContext): void {
   const ui = createParts(rt);
   const threads = createWorkThreads(rt, ui);
   const panels = createPanels(rt, ui, threads);
-  const DeckPage = createDeckPage(rt, ui, createOperatorViews(rt, ui, createMarkdown(rt)), createWorkHome(rt, threads), threads, createTaskDashboards(rt, ui, threads, panels));
+  const DeckPage = createDeckPage(rt, ui, createOperatorViews(rt, ui, createMarkdown(rt), threads), createWorkHome(rt, threads), threads, createTaskDashboards(rt, ui, threads, panels));
   const { TaskDashboardPanel, WorkbenchPanel, WorkbenchLauncher } = panels;
   const { WorkThreadLinkPage } = threads;
   const FactoryNotice = createFactoryNotice(rt);
