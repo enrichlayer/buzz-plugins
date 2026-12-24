@@ -1,12 +1,13 @@
 // The pieces every view draws with. Views take them from the runtime and add no styles of their own beyond their file.
+import type { Context } from "@buzz/author";
 import type { ComponentType, ReactNode } from "react";
 import type { CommandHost, SummaryStore } from "./client";
-import type { ChangeRow, ChangeState, Deploy, SourceState } from "./contract";
+import type { ChangeRow, ChangeState, DeliverySummary, Deploy, SourceState } from "./contract";
 import { age, ago, DEPLOY_LABEL, fullTime, returnReason, shortSha, STATE_LABEL, issueAddress, pageAddress } from "./format";
 import type { PluginUi } from "./standard/host";
 import { ROOT } from "./styles";
 
-type ReactApi = typeof import("react");
+type ReactApi = Context["react"];
 export type Tone = "neutral" | "success" | "danger" | "progress";
 export type GlyphName = "dot" | "check" | "cross" | "half" | "ring" | "commit" | "return" | "pause";
 
@@ -105,5 +106,5 @@ export function createParts(React: ReactApi, ui: PluginUi | null) {
 export type Parts = ReturnType<typeof createParts>;
 export type Runtime = Readonly<{ React: ReactApi; ui: PluginUi | null; host: CommandHost; store: SummaryStore; parts: Parts }>;
 /** What every summary view gets. */
-export type ViewProps = Readonly<{ data: import("./contract").DeliverySummary; now: number; go: Go }>;
+export type ViewProps = Readonly<{ data: DeliverySummary; now: number; go: Go }>;
 export type SummaryView = ComponentType<ViewProps>;
