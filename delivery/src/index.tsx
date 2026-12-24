@@ -93,7 +93,6 @@ export function apply(ctx: Context) {
     const back = () => { setChange(null); requestAnimationFrame(() => { (opener.current?.isConnected ? opener.current : scroller.current?.querySelector<HTMLElement>(`.${ROOT}-tab[aria-current]`))?.focus({ preventScroll: true }); scroller.current?.scrollTo?.(0, place.current); }); };
     const { data, error, checkedAt } = state;
     const Current = views[view];
-    const count: Partial<Record<View, number>> = data?.sources.ledger.status === "ok" ? { queue: data.queue.batches.length + data.queue.waitingTotal } : {};
 
     return <section ref={scroller} className={ROOT} aria-label="Delivery">
       <div className={`${ROOT}-inner`}>
@@ -109,7 +108,7 @@ export function apply(ctx: Context) {
         <div className={`${ROOT}-list`} hidden={change !== null}>
           <nav className={`${ROOT}-tabs`} aria-label="Delivery views">
             {VIEWS.map(([id, label]) => <parts.PageLink key={id} className={`${ROOT}-tab`} to={{ view: id }} open={() => { setAsked(undefined); setView(id); }} aria-current={id === view ? "page" : undefined}>
-              {label}{count[id] === undefined ? null : <span className={`${ROOT}-count`}>{count[id]}</span>}</parts.PageLink>)}
+              {label}</parts.PageLink>)}
           </nav>
           <div>
             {data ? <Current data={data} now={now} go={go} state={asked} /> : error ? null : <parts.Skeleton />}

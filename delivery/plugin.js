@@ -1464,9 +1464,9 @@ function createQueueView(rt) {
 		const [open, setOpen] = useState(false), { waiting, waitingTotal } = queue;
 		if (!known && !waiting.length) return null;
 		return /* @__PURE__ */ React.createElement(Section, {
-			title: "Waiting",
+			title: "Approved, not in a batch",
 			count: known ? waitingTotal : void 0,
-			aside: waiting.length ? "Most recently approved first, which isn't the landing order" : void 0
+			aside: waiting.length ? "Newest approval first, which isn't the landing order. Some belong to issues that already landed." : void 0
 		}, waiting.length ? /* @__PURE__ */ React.createElement(Group, null, (open ? waiting : waiting.slice(0, FIRST_WAITING)).map((change) => /* @__PURE__ */ React.createElement(ChangeItem, {
 			key: change.changeId,
 			change,
@@ -1702,7 +1702,6 @@ function apply(ctx) {
 		};
 		const { data, error, checkedAt } = state;
 		const Current = views[view];
-		const count = data?.sources.ledger.status === "ok" ? { queue: data.queue.batches.length + data.queue.waitingTotal } : {};
 		return /* @__PURE__ */ React.createElement("section", {
 			ref: scroller,
 			className: ROOT,
@@ -1732,7 +1731,7 @@ function apply(ctx) {
 				setView(id);
 			},
 			"aria-current": id === view ? "page" : void 0
-		}, label, count[id] === void 0 ? null : /* @__PURE__ */ React.createElement("span", { className: `${ROOT}-count` }, count[id])))), /* @__PURE__ */ React.createElement("div", null, data ? /* @__PURE__ */ React.createElement(Current, {
+		}, label))), /* @__PURE__ */ React.createElement("div", null, data ? /* @__PURE__ */ React.createElement(Current, {
 			data,
 			now,
 			go,

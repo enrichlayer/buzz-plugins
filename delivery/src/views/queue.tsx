@@ -101,7 +101,7 @@ export function createQueueView(rt: Runtime): SummaryView {
   function Waiting({ queue, known, now, go }: { queue: Queue; known: boolean; now: number; go: Go }) {
     const [open, setOpen] = useState(false), { waiting, waitingTotal } = queue;
     if (!known && !waiting.length) return null;
-    return <Section title="Waiting" count={known ? waitingTotal : undefined} aside={waiting.length ? "Most recently approved first, which isn't the landing order" : undefined}>
+    return <Section title="Approved, not in a batch" count={known ? waitingTotal : undefined} aside={waiting.length ? "Newest approval first, which isn't the landing order. Some belong to issues that already landed." : undefined}>
       {waiting.length ? <Group>{(open ? waiting : waiting.slice(0, FIRST_WAITING)).map((change) => <ChangeItem key={change.changeId} change={change} now={now} go={go} reason={false}
         end={<span>Approved <Time iso={change.approvedAt} now={now} sentence /></span>} />)}</Group>
         : <Empty>{waitingTotal ? "The waiting changes weren't sent" : "No approved changes are waiting"}</Empty>}
