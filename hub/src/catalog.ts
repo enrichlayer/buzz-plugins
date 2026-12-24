@@ -27,6 +27,7 @@ export const CATALOG: CatalogEntry[] = [
   team("enrichlayer.standups", "Standups", "Daily updates. Runs the read-only enrichlayer-standups Control Panel helper for Vertical Int.", "standups", true),
   team("enrichlayer.unfurl", "el-unfurl", "Preview public X and Twitter links. X sees your IP address and the post IDs you view.", "unfurl", true),
   team("enrichlayer.deck", "Operator", "Monitor agents and dispatch work. Requires team services and local programs.", "deck", true),
+  team("enrichlayer.delivery", "Delivery", "Follow Tools changes from review to deploy. Runs the read-only enrichlayer-delivery Control Panel helper.", "delivery", false),
   team("enrichlayer.provision", "Provision", "Can list agents, create identities and change agent types. Buzz omits this native access from its review.", "provision", true),
 ];
 

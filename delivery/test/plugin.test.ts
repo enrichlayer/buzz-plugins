@@ -1,0 +1,74 @@
+// Delivery: the built plugin.js registers one page, reads through its one helper command and keeps the last answer
+// when a read fails.
+import assert from "node:assert/strict";
+import test, { afterEach, beforeEach } from "node:test";
+import type { Context } from "@buzz/author";
+import { JSDOM } from "jsdom";
+import plugin from "./plugin.ts";
+
+const { age, createSummaryStore, dayLabel, duration, issueAddress, pageAddress, readChanges, returnReason } = plugin;
+
+type Registered = Readonly<{ id: string; title: string; primary?: boolean; route: { validate(params: unknown): boolean } }>;
+const host = (services: object): Context => services as Context;
+
+beforeEach(() => { globalThis.document = new JSDOM("").window.document; });
+afterEach(() => { Reflect.deleteProperty(globalThis, "document"); });
+
+test("registers one page and accepts only links it can open", () => {
+  assert.deepEqual(plugin.inject, ["react", "pages", "host"]);
+  assert.match(plugin.VERSION, /^\d+\.\d+\.\d+$/);
+  const pages: Registered[] = [];
+  let sheets = () => {};
+  plugin.apply(host({ effect: (run: () => () => void) => { sheets = run(); }, react: { createElement: () => null }, host: { runCommand: async () => null }, pages: { register: (page: Registered) => pages.push(page) } }));
+  assert.deepEqual(pages.map((page) => [page.id, page.title, page.primary]), [["main", "Delivery", true]]);
+  assert.equal(document.head.querySelectorAll("style").length, 1);
+  sheets();
+  assert.equal(document.head.querySelectorAll("style").length, 0, "leaves nothing behind when it unloads");
+  const { validate } = pages[0].route;
+  assert.deepEqual([{ view: "queue" }, { change: "abc" }, { view: "land" }, { change: "" }, null].map(validate), [true, true, false, false, false]);
+});
+
+test("sends the last position, keeps data on no news and on failure, and recovers", async () => {
+  const replies = [{ ok: true, data: { version: 1, cursor: "a" } }, { ok: true, notModified: true }, { ok: false, error: "signin" }, { ok: true, data: { version: 1, cursor: "b" } }];
+  const sent: unknown[] = [];
+  let clock = 0;
+  const store = createSummaryStore({ runCommand: async (id, input) => { sent.push([id, JSON.parse(input ?? "")]); return JSON.stringify(replies.shift()); } }, () => ++clock);
+  await store.refresh();
+  await store.refresh();
+  assert.equal(store.snapshot().checkedAt, 2);
+  await store.refresh();
+  assert.match(store.snapshot().error ?? "", /sign-in has expired/);
+  assert.equal(store.snapshot().data?.cursor, "a");
+  assert.equal(store.snapshot().checkedAt, 2, "a failed read is not a check");
+  await store.refresh();
+  assert.deepEqual([store.snapshot().error, store.snapshot().data?.cursor], [null, "b"]);
+  assert.deepEqual(sent, [["delivery", { op: "summary" }], ...Array.from({ length: 3 }, () => ["delivery", { op: "summary", cursor: "a" }])]);
+});
+
+test("a missing helper and an unreadable answer say what is wrong", async () => {
+  await assert.rejects(readChanges({ runCommand: () => Promise.reject(new Error("ENOENT")) }, {}), /helper isn't installed/);
+  await assert.rejects(readChanges({ runCommand: async () => "<html>" }, {}), /couldn't read the delivery data/);
+  await assert.rejects(readChanges({ runCommand: async () => null }, {}), /couldn't read the delivery data/);
+});
+
+test("times and return reasons read plainly", () => {
+  const now = Date.parse("2026-12-25T12:00:00Z");
+  assert.deepEqual(["2026-12-25T11:59:40Z", "2026-12-25T11:15:00Z", "2026-12-24T12:00:00Z", null, "nope"].map((at) => age(at, now)), ["now", "45m", "1d", "unknown", "unknown"]);
+  assert.equal(duration("2026-12-25T12:00:00Z", "2026-12-25T13:05:00Z"), "1h 5m");
+  assert.equal(dayLabel(new Date(now).toISOString(), now), "Today");
+  const prefix = "released by the publisher for the next run: ";
+  assert.deepEqual(returnReason(`${prefix}the full checks failed on the batch: test shard 37: failing: x`), { summary: "Checks failed on the batch", detail: "test shard 37: failing: x" });
+  assert.equal(returnReason(`${prefix}main moved to abc before the push`).summary, "Main moved before the push");
+  const author = "returned to its author by the publisher: ";
+  assert.equal(returnReason(`${author}its issue already landed as change a at b`).summary, "Its issue already landed in another change");
+  assert.equal(returnReason(`${author}it conflicts with main at abc: it does not apply`).summary, "Conflicts with main");
+  assert.equal(returnReason("Held by the owner").summary, "Held by the owner");
+  assert.equal(returnReason("").summary, "No reason recorded");
+});
+
+test("a view and a change have addresses the page's own route accepts", () => {
+  const route = (address: string) => Object.fromEntries([...new URL(address).searchParams].filter(([key]) => key.startsWith("route.")).map(([key, value]) => [key.slice(6), value]));
+  assert.match(pageAddress({ view: "queue" }), /^buzz:\/\/plugin\?id=enrichlayer\.delivery&page=main&/);
+  assert.deepEqual([route(pageAddress({ view: "queue" })), route(pageAddress({ change: "kk ab" }))], [{ view: "queue" }, { change: "kk ab" }]);
+  assert.equal(issueAddress("DEV-1"), "https://linear.app/verticalint/issue/DEV-1/");
+});

@@ -16,7 +16,7 @@ it (`.agents/skills/buzz-release-check/SKILL.md`). Built by reading each plugin'
 Run from the repository root. `P` is every plugin with a `src/`.
 
 ```sh
-P="alerts annotations coding deck enrich hub linear provision review standups unfurl"
+P="alerts annotations coding deck delivery enrich hub linear provision review standups unfurl"
 X="--include=*.ts --include=*.tsx --exclude-dir=standard"
 # Kinds sent and read: kind constants, filters, inputs
 for p in $P; do grep -rnE $X 'kind\s*[:=]\s*[0-9]|kinds\s*:\s*\[|KIND[A-Z_]*\s*=\s*[0-9]' $p/src; done
@@ -149,7 +149,7 @@ navigation conversation`; standups `react conversation pages relay navigation ho
 | navigation | `open`, `snapshot` | open: alerts coding deck hub linear provision standups; snapshot: enrich | `src/features/navigation/controller.ts:93`, `:91`; provided `src/features/navigation/service.ts:94` |
 | host | `request` | deck enrich hub linear review unfurl | `src/features/host/service.ts:409`, provided :582 |
 | host | `requestBytes`, `readPage` | unfurl | `host/service.ts:426`, `:434` |
-| host | `runCommand` | deck hub (`uname -m`) standups | `host/service.ts:327` |
+| host | `runCommand` | deck delivery hub (`uname -m`) standups | `host/service.ts:327` |
 | host | `spawn` | deck hub (`apply-updates`) linear review unfurl (`unfurl-broker`) | `host/service.ts:330` |
 | host | `resolveDirectory` | review | `host/service.ts:397` |
 | host | `writeClipboardText` | enrich | `host/service.ts:462` |

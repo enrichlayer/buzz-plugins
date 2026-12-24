@@ -1,0 +1,27 @@
+{
+  "id": "enrichlayer.delivery",
+  "name": "Delivery",
+  "apiVersion": 1,
+  "description": "Follow Tools changes from review to deploy: the landing queue, commits on main, returns with their reasons, and deploys. Read only.",
+  "discovery": {
+    "category": "developer-tools-and-integrations",
+    "tags": [
+      "delivery",
+      "deploys",
+      "commits"
+    ]
+  },
+  "updates": {
+    "defaultEnabled": false
+  },
+  "host": {
+    "commands": [
+      {
+        "id": "delivery",
+        "program": "enrichlayer-delivery",
+        "args": [],
+        "maxOutputBytes": 1048576
+      }
+    ]
+  }
+}

@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Read-only Control Panel delivery reads for Buzz. One JSON request on stdin, one JSON reply on stdout.
+
+Request: {"op":"summary","cursor"?}, {"op":"changes","state"?,"q"?,"before"?} or {"op":"change","id"}.
+Reply: {"ok":true,"data":...}, {"ok":true,"notModified":true} or {"ok":false,"error":code}. Never a token.
+"""
+import json
+import re
+import subprocess
+import sys
+from urllib.parse import quote, urlencode
+
+ORIGIN = "https://cp.enrichlayer.com"
+BASE = "/api/factory/delivery"
+REPO = "vertical-int/tools"
+STATES = {"working", "review", "changes", "approved", "batched", "landed"}
+
+
+class Refused(Exception):
+    """A failure with a code the page explains."""
+
+
+def text(request, key, limit):
+    value = request.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value or len(value) > limit or not value.isprintable():
+        raise Refused("request")
+    return value
+
+
+def path_for(request):
+    """The one GET a request may make: fixed origin, fixed repository, known parameters."""
+    op = request.get("op")
+    query = {"repo": REPO}
+    if op == "summary":
+        path, keys = BASE, {"cursor": 1024}
+    elif op == "changes":
+        path, keys = BASE + "/changes", {"state": 16, "q": 80, "before": 1024}
+    elif op == "change":
+        change = request.get("id")
+        if not isinstance(change, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", change) or change in (".", ".."):
+            raise Refused("request")
+        path, keys = BASE + "/changes/" + quote(change, safe=""), {}
+    else:
+        raise Refused("request")
+    for key, limit in keys.items():
+        value = text(request, key, limit)
+        if value is not None:
+            query[key] = value
+    if "state" in query and query["state"] not in STATES:
+        raise Refused("request")
+    return path + "?" + urlencode(query)
+
+
+def reply_for(status, body):
+    if status == 304:
+        return {"ok": True, "notModified": True}
+    if status == 200:
+        data = json.loads(body)
+        if not isinstance(data, dict) or data.get("version") != 1:
+            raise Refused("version")
+        return {"ok": True, "data": data}
+    # Access answers an expired session with a redirect to its sign-in page.
+    raise Refused({302: "signin", 401: "signin", 403: "forbidden", 404: "missing"}.get(status, "unavailable"))
+
+
+def token():
+    try:
+        value = subprocess.check_output(["cloudflared", "access", "token", "--app=" + ORIGIN],
+                                        stderr=subprocess.DEVNULL, timeout=8).decode().strip()
+    except (OSError, subprocess.SubprocessError):
+        raise Refused("signin") from None
+    if not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", value):
+        raise Refused("signin")
+    return value
+
+
+def fetch(path):
+    try:
+        out = subprocess.check_output(
+            ["curl", "-q", "-sS", "--proto", "=https", "--max-time", "20", "--max-filesize", "900000",
+             "-w", "\n%{http_code}", "-H", "@-", ORIGIN + path],
+            input=("cf-access-token: " + token()).encode(), stderr=subprocess.DEVNULL, timeout=24)
+    except (OSError, subprocess.SubprocessError):
+        raise Refused("unreachable") from None
+    body, _, status = out.decode().rpartition("\n")
+    return int(status), body
+
+
+def main():
+    try:
+        request = json.loads(sys.stdin.read(8192))
+        if not isinstance(request, dict):
+            raise Refused("request")
+        reply = reply_for(*fetch(path_for(request)))
+    except Refused as error:
+        reply = {"ok": False, "error": str(error)}
+    except ValueError:
+        reply = {"ok": False, "error": "unavailable"}
+    print(json.dumps(reply, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main()

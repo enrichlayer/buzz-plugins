@@ -39,6 +39,7 @@ const grants = {
   unfurl: { networkOrigins: ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com", "https://buzz-private-preview.verticalint-cloudflare.workers.dev"], publicPages: true, publicImages: true,
     processes: [{ id: "unfurl-broker", program: "enrichlayer-unfurl-broker" }] },
   standups: {"commands": [{"id": "standup-roster", "program": "enrichlayer-standups", "args": [], "maxOutputBytes": 65536}]},
+  delivery: {"commands": [{"id": "delivery", "program": "enrichlayer-delivery", "args": [], "maxOutputBytes": 1048576}]},
   annotations: undefined,
   coding: undefined,
   linear: {
@@ -90,6 +91,7 @@ for (const [folder, host] of Object.entries(grants)) {
 // One name per plugin: the manifest, Hub's catalog and the README all use the same short name.
 const NAMES = {
   deck: "Operator",
+  delivery: "Delivery",
   review: "Reviews",
   coding: "Coding controls",
   alerts: "Grafana Alerts",
