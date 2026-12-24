@@ -158,5 +158,7 @@ export function createPanels(rt: DeckRuntime, ui: DeckParts, threads: WorkThread
       onClick: () => { if (available?.() !== false) toggle(WORKBENCH_PANEL_TARGET); } }, "Workbench");
   }
 
-  return { TaskDashboardPanel, WorkbenchPanel, WorkbenchLauncher };
+  return { DashboardContents, TaskDashboardPanel, WorkbenchPanel, WorkbenchLauncher };
 }
+/** The panels, and the dashboard renderer the Task dashboards view shares (createPanels). */
+export type DeckPanels = ReturnType<typeof createPanels>;

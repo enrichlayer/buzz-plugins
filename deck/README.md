@@ -6,7 +6,7 @@ Operator shows the state of Enrich Layer's agent work in Buzz and runs the revie
 reads everything through programs installed on this machine: the el-deck daemon (through its Operator bridge), the
 el-deck command line and a few helpers. It adds:
 
-- the Operator page, with views in four groups: Operations (Work, Work threads, Dispatch, Fleet, Usage & limits,
+- the Operator page, with views in four groups: Operations (Work, Work threads, Task dashboards, Dispatch, Fleet, Usage & limits,
   Team agents, Local evidence sessions), Delivery (Merge requests, Pipelines, Checks, Workflows, Visual evidence),
   Diagnostics (Notifications, Agent graph, Convergence, Factory durability, Sync) and Setup & maintenance (Setup
   health, Setup wizard, Hygiene, Catalog, Utilities);
@@ -22,6 +22,11 @@ source last observed it, and whether that is current, stale or unavailable. Use 
 
 - Work lists the review decisions and permission requests waiting for you, the team's blockers, and the work to
   continue. Work threads lists the threads where agents are working; each opens in its conversation.
+- Task dashboards lists the dashboards agents keep for long tasks, on this machine and on the hosted Workbench: running
+  ones first, with their progress, open questions, blockers and last update. Search them, or show only those waiting on
+  you or stuck. Choose one to read its steps, questions, deliverables and timeline and to answer its agent; a dashboard
+  connected to a thread offers Open its thread. If a source cannot be read, the view says which and why. It needs a
+  managed Tools version whose dashboard helper can list dashboards, and says so when yours is older.
 - Setup health and the Setup wizard offer Open readiness, which opens EL Hub's readiness page, when EL Hub is there.
   Without EL Hub, Operator works the same, without that button.
 - Merge requests and Pipelines need a GitLab project: enter it as namespace/project and choose Load project.
@@ -46,7 +51,8 @@ The manifest asks for no network access. It asks to run these programs on this m
   credential setup and connecting an account.
 - `el-deck`, for one-shot commands: worktree scans and cleanup, workflows, Workbench sessions and the utilities.
 - `el-workbench`, for the Convergence view's event-log operations.
-- `enrichlayer-buzz-dashboard`, for task dashboards.
+- `enrichlayer-buzz-dashboard`, for task dashboards: the Task dashboards view reads the local ones again every minute
+  while it is open, and the hosted ones when you open it or choose Refresh.
 - `enrichlayer-factory-workspace-timeline`, for a Factory sync alert's timeline.
 - `enrichlayer-tools-mirror`, for the Sync view's Tools mirror head.
 
@@ -64,6 +70,8 @@ The plugin uses these Buzz services (`inject` in `src/index.ts`):
 - `host`: to run the programs above.
 - `navigation`: to open threads, channels, Linear issues, reviews and EL Hub.
 - `relay`: to read your channels, threads, profiles and agent activity.
+- `ui`, when Buzz has it: Buzz's own buttons, badges, tabs, search field and lists in the Task dashboards view, and its
+  choice lists elsewhere; without it, plain ones.
 - `conversation`: to draw Factory notices in a conversation (no Factory channel is trusted in this build).
 
 ## What it stores and shares

@@ -96,7 +96,7 @@ var STANDALONE_ACTIONS = /* @__PURE__ */ new Set([
 	"capacity.login"
 ]);
 /** A caught error, or the thrown value as an Error's message. */
-var asError = (error) => error instanceof Error ? error : new Error(String(error));
+var asError$1 = (error) => error instanceof Error ? error : new Error(String(error));
 function createSidecarController(host, processId, allowedActions) {
 	let child = null;
 	let starting = null;
@@ -211,7 +211,7 @@ function createSidecarController(host, processId, allowedActions) {
 			try {
 				frame(JSON.parse(line));
 			} catch (error) {
-				failActive(asError(error));
+				failActive(asError$1(error));
 			}
 		}
 	}
@@ -237,7 +237,7 @@ function createSidecarController(host, processId, allowedActions) {
 				if (child !== started) return;
 				failActive(/* @__PURE__ */ new Error(`The Operator sidecar exited (${code ?? "signal"}).`), started);
 			}, (error) => {
-				if (child === started) failActive(asError(error), started);
+				if (child === started) failActive(asError$1(error), started);
 			});
 			return started;
 		})();
@@ -291,10 +291,10 @@ function createSidecarController(host, processId, allowedActions) {
 						...payload
 					})}\n`);
 				} catch (error) {
-					if (active?.id === id) failActive(asError(error), process);
+					if (active?.id === id) failActive(asError$1(error), process);
 				}
 			}, (error) => {
-				if (active?.id === id) failActive(asError(error));
+				if (active?.id === id) failActive(asError$1(error));
 			});
 		});
 	}
@@ -462,6 +462,29 @@ async function runDeckProcess(host, args, { input = "", timeoutMs = 3e4, process
 		signal?.removeEventListener("abort", onAbort);
 	}
 }
+// src/dashboard-styles.ts
+var DASHBOARDS_CSS = `
+:root:root:root:root:root [data-el-deck] .el-dashboards :is([data-buzz-ui],[data-buzz-ui] *):not(.el-dashboards-badges) { all:revert-layer !important; }
+/* Buzz's search field shows keyboard focus on its frame. */
+:root:root:root:root:root [data-el-deck] .el-dashboards-search input[type="search"][data-buzz-ui]:focus-visible { outline:none !important; }
+.el-dashboards { display:grid; gap:var(--space-6,24px); min-width:0; margin-block-start:var(--space-2,8px); }
+.el-dashboards > *, .el-dashboards-group > * { min-width:0; }
+.el-dashboards-tools { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-3,12px); }
+.el-dashboards-search { flex:1 1 14rem; max-width:24rem; }
+.el-dashboards-filter { flex:0 1 25rem; }
+.el-dashboards-group { display:grid; gap:var(--space-3,12px); }
+.el-dashboards-badges { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--space-1,4px); }
+.el-dashboards-more { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-3,12px); }
+:root:root:root [data-el-deck] .el-dashboards > p, :root:root:root [data-el-deck] .el-dashboards-group > h2 { margin-block:0; }
+:root:root:root [data-el-deck] .el-dashboards button.el-dashboards-row { display:flex; justify-content:space-between; width:100%; padding:10px 12px; border-radius:var(--radius-container,8px); text-align:start; }
+.el-dashboards-rows { display:grid; gap:var(--space-1,4px); }
+.el-dashboards-row .el-deck-meta { display:block; }
+:root:root:root [data-el-deck] .el-dashboards-open[data-el-work-dock] { padding:0; }
+@container operator (max-width:560px) {
+  .el-dashboards-search, .el-dashboards-filter { flex:1 1 100%; max-width:none; }
+  .el-dashboards-badges { flex-direction:column; align-items:flex-end; }
+}
+`;
 // src/factory.ts
 var FACTORY_SIGNER = null;
 var FACTORY_OPERATORS = null;
@@ -13116,6 +13139,11 @@ var TOPICS = [
 		static: true,
 		title: "Work threads"
 	},
+	{
+		id: "task-dashboards",
+		static: true,
+		title: "Task dashboards"
+	},
 	dataView("usage", {
 		topic: "usage",
 		live: true,
@@ -13390,6 +13418,7 @@ var TOPIC_GROUPS = [
 		ids: [
 			"work",
 			"work-threads",
+			"task-dashboards",
 			"dispatch",
 			"fleet",
 			"usage",
@@ -14626,7 +14655,7 @@ var sourceStatuses = {
 /** Whether an operation id matches an action pattern (a trailing * matches the rest). */
 var matchesAction = (id, pattern) => pattern.endsWith("*") ? id.startsWith(pattern.slice(0, -1)) : id === pattern;
 /** The Operator page. */
-function createDeckPage(rt, ui, views, WorkHome, threads) {
+function createDeckPage(rt, ui, views, WorkHome, threads, TaskDashboards) {
 	const { ctx, host, controller, React, h } = rt;
 	const { useCallback, useEffect, useRef, useState, useSyncExternalStore } = React;
 	const { PluginPageLink, Status, Notice, Output } = ui;
@@ -15165,7 +15194,7 @@ function createDeckPage(rt, ui, views, WorkHome, threads) {
 		}, topic === "workflows" ? "Show all runs" : "Show all tasks")), topic === "work-threads" ? h("section", {
 			className: "el-deck-work-threads",
 			"aria-label": "Work threads"
-		}, h(WorkThreadIndex, null)) : null, tourReturn && topic !== "setup-wizard" ? h("button", {
+		}, h(WorkThreadIndex, null)) : null, topic === "task-dashboards" ? h(TaskDashboards, null) : null, tourReturn && topic !== "setup-wizard" ? h("button", {
 			type: "button",
 			onClick: () => chooseTopic("setup-wizard", null, true)
 		}, "Return to setup tour") : null, definition.projectAction ? h("form", {
@@ -15508,6 +15537,7 @@ function createPanels(rt, ui, threads) {
 		}, "Workbench");
 	}
 	return {
+		DashboardContents,
 		TaskDashboardPanel,
 		WorkbenchPanel,
 		WorkbenchLauncher
@@ -15974,6 +16004,457 @@ var PAGE_RULES_CSS = `
 :root:root:root:root [data-el-deck] [data-el-segmented-control] { border-radius: var(--radius-container, 1.25rem) !important; }
 :root:root:root:root [data-el-deck] [data-el-segmented-control] button { border-radius: var(--radius-control, 1.25rem) !important; }
 `;
+// src/dashboard-controls.ts
+function createDashboardControls({ ctx, h }, { Status, Notice }) {
+	function control(name) {
+		const found = fieldOf(ctx.reflect?.get?.("ui"), name);
+		return typeof found === "function" ? found : void 0;
+	}
+	const ui = {
+		Button: control("Button"),
+		Badge: control("Badge"),
+		SearchField: control("SearchField"),
+		Input: control("Input"),
+		Tabs: control("Tabs"),
+		PreferenceRow: control("PreferenceRow"),
+		SettingsGroup: control("SettingsGroup"),
+		EmptyState: control("EmptyState")
+	};
+	const Button = ({ variant, size, loading, ...props }) => ui.Button ? h(ui.Button, {
+		type: "button",
+		variant: variant ?? "subtle",
+		size: size ?? "md",
+		loading: loading ?? false,
+		...props
+	}) : h("button", {
+		type: "button",
+		...props,
+		disabled: props.disabled || loading
+	});
+	const Badge = ui.Badge ?? (({ children, tone }) => h(Status, {
+		label: children,
+		tone: tone ?? "neutral"
+	}));
+	const SearchField = ({ value, onValueChange, label, placeholder }) => {
+		if (ui.SearchField) return h(ui.SearchField, {
+			value,
+			onValueChange,
+			label,
+			placeholder
+		});
+		if (ui.Input) return h(ui.Input, {
+			value,
+			onValueChange,
+			"aria-label": label,
+			placeholder
+		});
+		return h("input", {
+			type: "search",
+			"aria-label": label,
+			placeholder,
+			value,
+			onChange: (event) => onValueChange(event.target.value)
+		});
+	};
+	const Tabs = ({ items, value, onValueChange, label }) => ui.Tabs ? h(ui.Tabs, {
+		items,
+		value,
+		onValueChange,
+		label,
+		variant: "segmented",
+		size: "sm"
+	}) : h("div", {
+		role: "group",
+		"aria-label": label,
+		className: "el-deck-tabs"
+	}, items.map((item) => h(Button, {
+		key: item.value,
+		"aria-pressed": item.value === value,
+		onClick: () => onValueChange(item.value)
+	}, item.label)));
+	const Row = ui.PreferenceRow ?? (({ title, subtitle, trailing, onClick }) => h(Button, {
+		className: "el-dashboards-row",
+		onClick
+	}, h("span", null, title, h("span", { className: "el-deck-meta" }, subtitle)), trailing));
+	const Rows = ui.SettingsGroup ?? (({ children }) => h("div", { className: "el-dashboards-rows" }, children));
+	return {
+		Badge,
+		Button,
+		EmptyState: ui.EmptyState ?? (({ title, description, action }) => h(Notice, { title }, h("p", null, description), action)),
+		Row,
+		Rows,
+		SearchField,
+		Tabs
+	};
+}
+// src/dashboard-index.ts
+var SLOW_STEP_MS = 18e5;
+var STALE_MS = 9e5;
+/** The hosted read signs in and loads each published dashboard, so it gets the longest limit Deck gives a helper. */
+var READ_TIMEOUT_MS = 9e4;
+var STATUSES = [
+	"on-track",
+	"at-risk",
+	"blocked",
+	"done"
+];
+/** Managed Tools on this machine has no thread-less dashboard reads yet. */
+var OutdatedHelper = class extends Error {};
+/** One request to the task-dashboard helper without a thread. */
+async function request(host, input, signal) {
+	try {
+		const output = await runDeckProcess(host, [], {
+			processId: "task-dashboard",
+			input: JSON.stringify(input) + "\n",
+			signal,
+			timeoutMs: READ_TIMEOUT_MS,
+			maxOutputLength: 2097152
+		});
+		return JSON.parse(output);
+	} catch (error) {
+		const message = String(fieldOf(error, "message") ?? "");
+		if (/from a verified Buzz thread|Unknown Workbench action|^Update managed Tools/.test(message)) throw new OutdatedHelper(message);
+		throw new Error(message.replace(/^dashboard: /, "") || "The dashboard helper gave no reason.");
+	}
+}
+async function readOverview(host, source, signal) {
+	const reply = await request(host, {
+		op: "overview",
+		source
+	}, signal);
+	if (!Array.isArray(reply?.rows)) throw new Error("The dashboard helper's reply has no dashboards list.");
+	return {
+		rows: reply.rows,
+		unreadable: reply.unreadable ?? 0
+	};
+}
+/** Reads one dashboard, or sends answers to its agent (op answer) and reads it back. */
+async function openDashboard(host, row, body, signal) {
+	const { source, slug, id } = row;
+	const reply = await request(host, {
+		...body,
+		source,
+		slug,
+		id
+	}, signal);
+	if (reply?.error) throw new Error(reply.error);
+	if (reply?.id !== id || !reply.state) throw new Error("The dashboard helper answered for another dashboard.");
+	return reply;
+}
+/** A dashboard's status and how many things hold it up: open blockers, steps running over 30 minutes, overdue waits. */
+function summarizeDashboard(row, now) {
+	const slow = list(row.doingSince).filter((at) => now - parseTime(at) > SLOW_STEP_MS).length;
+	const overdue = list(row.waitsUntil).filter((until) => until !== null && parseTime(until) < now).length;
+	const stale = now - parseTime(row.updatedAt) > STALE_MS;
+	const derived = row.finishedAt ? "done" : row.openBlockers > 0 || row.stepsBlocked > 0 ? "blocked" : slow || overdue || stale ? "at-risk" : "on-track";
+	return {
+		overall: STATUSES.includes(row.overall ?? "") ? row.overall : derived,
+		stuck: row.openBlockers + slow + overdue
+	};
+}
+/** Running dashboards first, then finished ones, each newest first. */
+function sortDashboards(rows) {
+	return [...rows].sort((a, b) => Number(Boolean(a.finishedAt)) - Number(Boolean(b.finishedAt)) || (parseTime(b.updatedAt) || 0) - (parseTime(a.updatedAt) || 0));
+}
+/** Whether a dashboard matches every word of the search, in its title, issue, step, name or session. */
+function matchesDashboard(row, query) {
+	const text = [
+		row.title,
+		row.issue,
+		row.slug,
+		row.currentStep,
+		row.harness,
+		row.sessionId,
+		row.runtime?.name
+	].join(" ").toLowerCase();
+	return query.toLowerCase().split(/\s+/).every((word) => text.includes(word));
+}
+/** "<1m", "5m", "2h 3m" or "1d 4h". */
+function taskDuration(ms) {
+	const minutes = Math.floor(ms / 6e4);
+	if (!Number.isFinite(minutes)) return "unknown time";
+	if (minutes < 1) return "<1m";
+	if (minutes < 60) return `${minutes}m`;
+	const hours = Math.floor(minutes / 60);
+	return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
+}
+/** A row's facts under its title: issue, progress, current step, and when it changed or how long it took. */
+function dashboardFacts(row, now) {
+	return [
+		row.issue,
+		`${row.stepsDone}/${row.stepsTotal} steps`,
+		!row.finishedAt && row.currentStep && `on: ${row.currentStep}`,
+		row.finishedAt ? `took ${taskDuration(parseTime(row.finishedAt) - parseTime(row.startedAt))}` : `updated ${relativeTime(row.updatedAt, now)}`,
+		row.source === "hosted" && (row.runtime?.name ? `hosted from ${row.runtime.name}` : "hosted"),
+		row.thread && "in a thread"
+	].filter(Boolean).join(" · ");
+}
+// src/view-dashboards.ts
+var SOURCES = ["local", "hosted"];
+var PAGE = 25;
+/** Local files are cheap to read again; the hosted bridge is read when the view opens and on Refresh. */
+var LOCAL_REFRESH_MS = 6e4;
+var STATUS = {
+	"on-track": ["On track", "neutral"],
+	"at-risk": ["At risk", "warning"],
+	blocked: ["Blocked", "danger"],
+	done: ["Done", "success"]
+};
+var count = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+var asError = (error) => error instanceof Error ? error : new Error(errorText(error));
+function createTaskDashboards(rt, ui, { openWorkThread }, { DashboardContents }) {
+	const { ctx, host, React, h } = rt;
+	const { useEffect, useRef, useState, useSyncExternalStore } = React;
+	const { Notice } = ui;
+	const { Badge, Button, EmptyState, Row, Rows, SearchField, Tabs } = createDashboardControls(rt, ui);
+	const remembered = {};
+	function OutdatedNotice({ onRetry }) {
+		return h(EmptyState, {
+			title: "Managed Tools needs updating",
+			description: "The dashboard helper on this machine is from before Buzz could list task dashboards. Update managed Tools, then check again. Dashboards connected to a thread still open beside that thread.",
+			action: h(Button, { onClick: onRetry }, "Check again")
+		});
+	}
+	/** Opens the dashboard's thread, in the community that has it. */
+	function ThreadLink({ thread }) {
+		const connection = useSyncExternalStore(ctx.relay?.subscribe ?? noSubscribe, ctx.relay?.snapshot ?? noSnapshot, ctx.relay?.snapshot ?? noSnapshot);
+		const [failed, setFailed] = useState(false);
+		if (!(connection?.status === "ready" && connection.scope === `${thread.origin}:${connection.session.viewer}`)) return h("p", { className: "el-deck-meta" }, `Connected to a thread in ${new URL(thread.origin).host}. Open that community in Buzz to go to it.`);
+		return h(React.Fragment, null, h(Button, { onClick: () => {
+			setFailed(false);
+			openWorkThread(thread, "enrichlayer.deck:task-dashboard").then((opened) => setFailed(!opened));
+		} }, "Open its thread"), failed && h("p", { role: "alert" }, "Buzz could not open this thread."));
+	}
+	function OpenedDashboard({ row, onBack, onChanged }) {
+		const [model, setModel] = useState(null);
+		const [busy, setBusy] = useState(false);
+		const [error, setError] = useState(null);
+		const active = useRef(null);
+		const bar = useRef(null);
+		async function perform(body) {
+			if (active.current) return false;
+			const abort = active.current = new AbortController();
+			setBusy(true);
+			setError(null);
+			try {
+				const next = await openDashboard(host, row, body, abort.signal);
+				if (abort.signal.aborted) return false;
+				setModel(next);
+				return true;
+			} catch (e) {
+				if (!abort.signal.aborted) setError(asError(e));
+				return false;
+			} finally {
+				if (active.current === abort) {
+					active.current = null;
+					if (!abort.signal.aborted) setBusy(false);
+				}
+			}
+		}
+		const read = () => perform({ op: "view" });
+		async function send(answers) {
+			const sent = await perform({
+				op: "answer",
+				answers
+			});
+			if (sent) onChanged();
+			return sent;
+		}
+		useEffect(() => {
+			bar.current?.querySelector("button")?.focus();
+			read();
+			return () => {
+				active.current?.abort();
+				active.current = null;
+			};
+		}, []);
+		return h("div", { className: "el-dashboards" }, h("div", {
+			className: "el-dashboards-more",
+			ref: bar
+		}, h(Button, {
+			variant: "ghost",
+			onClick: onBack
+		}, "Back to all dashboards"), h(Button, {
+			disabled: busy,
+			onClick: () => void read()
+		}, "Refresh"), model?.thread && h(ThreadLink, { thread: model.thread })), error && (error instanceof OutdatedHelper ? h(OutdatedNotice, { onRetry: () => void read() }) : h(Notice, {
+			title: model ? "That did not go through" : "This dashboard could not be read",
+			tone: "danger"
+		}, h("p", null, error.message))), busy && !model && h("p", { role: "status" }, "Reading dashboard…"), model && h("section", {
+			className: "el-dashboards-open",
+			"data-el-work-dock": "",
+			"aria-label": row.title,
+			"aria-busy": busy
+		}, h(DashboardContents, {
+			model,
+			busy,
+			send
+		})));
+	}
+	return function TaskDashboards() {
+		const [reads, setReads] = useState(() => ({
+			local: {
+				overview: remembered.local,
+				loading: true
+			},
+			hosted: {
+				overview: remembered.hosted,
+				loading: true
+			}
+		}));
+		const [now, setNow] = useState(() => Date.now());
+		const [query, setQuery] = useState("");
+		const [filter, setFilter] = useState("all");
+		const [shown, setShown] = useState({
+			running: PAGE,
+			finished: PAGE
+		});
+		const [opened, setOpened] = useState(null);
+		const active = useRef({});
+		const root = useRef(null);
+		const returnTo = useRef(null);
+		async function load(source) {
+			if (active.current[source]) return;
+			const abort = active.current[source] = new AbortController();
+			const settle = (next) => {
+				if (abort.signal.aborted) return;
+				setReads((all) => ({
+					...all,
+					[source]: {
+						...all[source],
+						...next,
+						loading: false
+					}
+				}));
+				setNow(Date.now());
+			};
+			setReads((all) => ({
+				...all,
+				[source]: {
+					...all[source],
+					loading: true
+				}
+			}));
+			try {
+				const overview = await readOverview(host, source, abort.signal);
+				remembered[source] = overview;
+				settle({
+					overview,
+					error: void 0
+				});
+			} catch (error) {
+				settle({ error: asError(error) });
+			} finally {
+				if (active.current[source] === abort) delete active.current[source];
+			}
+		}
+		const refresh = () => {
+			for (const source of SOURCES) load(source);
+		};
+		useEffect(() => {
+			refresh();
+			const timer = setInterval(() => {
+				if (!document.hidden) load("local");
+			}, LOCAL_REFRESH_MS);
+			return () => {
+				clearInterval(timer);
+				for (const source of SOURCES) {
+					active.current[source]?.abort();
+					delete active.current[source];
+				}
+			};
+		}, []);
+		useEffect(() => {
+			if (opened || !returnTo.current) return;
+			root.current?.querySelector(`[data-dashboard="${CSS.escape(returnTo.current)}"]`)?.closest("button")?.focus();
+			returnTo.current = null;
+		}, [opened]);
+		if (opened) return h(OpenedDashboard, {
+			key: opened.id,
+			row: opened,
+			onChanged: () => void load(opened.source),
+			onBack: () => {
+				returnTo.current = opened.id;
+				setOpened(null);
+			}
+		});
+		const failures = SOURCES.flatMap((source) => {
+			const { error } = reads[source];
+			return error ? [{
+				source,
+				error
+			}] : [];
+		});
+		if (failures.some(({ error }) => error instanceof OutdatedHelper)) return h("div", { className: "el-dashboards" }, h(OutdatedNotice, { onRetry: refresh }));
+		const rows = sortDashboards(SOURCES.flatMap((source) => reads[source].overview?.rows ?? []));
+		const summaries = new Map(rows.map((row) => [row, summarizeDashboard(row, now)]));
+		const stuckOf = (row) => summaries.get(row)?.stuck ?? 0;
+		const matching = rows.filter((row) => matchesDashboard(row, query) && (filter === "all" || (filter === "questions" ? row.openQuestions > 0 : stuckOf(row) > 0)));
+		const waiting = rows.reduce((total, row) => total + row.openQuestions, 0);
+		const stuck = rows.reduce((total, row) => total + stuckOf(row), 0);
+		const unreadable = SOURCES.reduce((total, source) => total + (reads[source].overview?.unreadable ?? 0), 0);
+		const loading = SOURCES.filter((source) => reads[source].loading && !reads[source].overview);
+		const dashboardRow = (row) => {
+			const [label, tone] = STATUS[summaries.get(row)?.overall ?? "on-track"];
+			return h(Row, {
+				key: row.id,
+				title: h("span", { "data-dashboard": row.id }, row.title),
+				subtitle: dashboardFacts(row, now),
+				onClick: () => setOpened(row),
+				trailing: h("span", { className: "el-dashboards-badges" }, row.openQuestions > 0 && h(Badge, { tone: "warning" }, count(row.openQuestions, "question")), row.pendingAnswers > 0 && h(Badge, null, count(row.pendingAnswers, "answer"), " sent"), stuckOf(row) > 0 && h(Badge, { tone: "danger" }, `${stuckOf(row)} stuck`), h(Badge, { tone }, label))
+			});
+		};
+		const group = (key, title, members) => members.length > 0 && h("section", {
+			className: "el-dashboards-group",
+			"aria-label": title
+		}, h("h2", null, title, " ", h("span", { className: "el-deck-meta" }, members.length.toLocaleString())), h(Rows, null, members.slice(0, shown[key]).map(dashboardRow)), members.length > shown[key] && h("div", { className: "el-dashboards-more" }, h(Button, { onClick: () => setShown({
+			...shown,
+			[key]: shown[key] + PAGE
+		}) }, `Show ${Math.min(PAGE, members.length - shown[key])} more`), h("span", { className: "el-deck-meta" }, `${shown[key]} of ${members.length.toLocaleString()} shown`)));
+		return h("div", {
+			className: "el-dashboards",
+			ref: root
+		}, h("p", { role: "status" }, rows.length > 0 && [
+			count(rows.filter((row) => !row.finishedAt).length, "running", "running"),
+			`${count(waiting, "question")} waiting on you`,
+			`${stuck.toLocaleString()} stuck`
+		].join(" · "), loading.length > 0 && h("span", { className: "el-deck-meta" }, rows.length > 0 && " · ", `Reading ${loading.join(" and ")} dashboards…`)), failures.map(({ source, error }) => h(Notice, {
+			key: source,
+			title: `${source === "local" ? "This machine’s" : "Hosted"} dashboards could not be read`,
+			tone: "warning"
+		}, h("p", null, error.message), reads[source].overview && h("p", null, "Showing the last list read."))), unreadable > 0 && h("p", { className: "el-deck-meta" }, `${count(unreadable, "dashboard")} could not be read and ${unreadable === 1 ? "is" : "are"} not listed.`), (rows.length > 0 || failures.length > 0) && h("div", { className: "el-dashboards-tools" }, rows.length > 0 && h("div", { className: "el-dashboards-search" }, h(SearchField, {
+			value: query,
+			onValueChange: setQuery,
+			label: "Search dashboards",
+			placeholder: "Search dashboards"
+		})), rows.length > 0 && h("div", { className: "el-dashboards-filter" }, h(Tabs, {
+			label: "Show",
+			value: filter,
+			onValueChange: (value) => setFilter(value === "questions" || value === "stuck" ? value : "all"),
+			items: [
+				{
+					value: "all",
+					label: "All"
+				},
+				{
+					value: "questions",
+					label: "Waiting on you"
+				},
+				{
+					value: "stuck",
+					label: "Stuck"
+				}
+			]
+		})), h(Button, {
+			loading: SOURCES.some((source) => reads[source].loading),
+			onClick: refresh
+		}, "Refresh")), !rows.length && !loading.length && !failures.length && h(EmptyState, {
+			title: "No dashboards yet",
+			description: "When an agent starts a long task, its dashboard appears here with its steps, questions and blockers.",
+			action: h(Button, { onClick: refresh }, "Refresh")
+		}), rows.length > 0 && !matching.length && h("p", { role: "status" }, "No dashboards match."), group("running", "Running", matching.filter((row) => !row.finishedAt)), group("finished", "Finished", matching.filter((row) => row.finishedAt)));
+	};
+}
 // src/view-delivery.ts
 var httpsUrl = (value) => /^https:\/\//.test(value ?? "") ? value : null;
 /** The Delivery views, drawn with the runtime's React and the shared parts. */
@@ -18925,7 +19406,7 @@ function apply(ctx) {
 	const React = ctx.react;
 	const h = labelledCreateElement(React);
 	const sheet = document.createElement("style");
-	sheet.textContent = DECK_CSS + buzz_components_default + PAGE_RULES_CSS;
+	sheet.textContent = DECK_CSS + buzz_components_default + PAGE_RULES_CSS + DASHBOARDS_CSS;
 	document.head.appendChild(sheet);
 	ctx.effect?.(() => () => sheet.remove());
 	const host = ctx.host;
@@ -18942,8 +19423,9 @@ function apply(ctx) {
 	};
 	const ui = createParts(rt);
 	const threads = createWorkThreads(rt, ui);
-	const DeckPage = createDeckPage(rt, ui, createOperatorViews(rt, ui, createMarkdown(rt)), createWorkHome(rt, threads), threads);
-	const { TaskDashboardPanel, WorkbenchPanel, WorkbenchLauncher } = createPanels(rt, ui, threads);
+	const panels = createPanels(rt, ui, threads);
+	const DeckPage = createDeckPage(rt, ui, createOperatorViews(rt, ui, createMarkdown(rt)), createWorkHome(rt, threads), threads, createTaskDashboards(rt, ui, threads, panels));
+	const { TaskDashboardPanel, WorkbenchPanel, WorkbenchLauncher } = panels;
 	const { WorkThreadLinkPage } = threads;
 	const FactoryNotice = createFactoryNotice(rt);
 	ctx.conversation?.registerMessage?.({

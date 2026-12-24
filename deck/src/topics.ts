@@ -78,6 +78,7 @@ function dataView<Id extends keyof ViewData>(id: Id, view: Omit<TopicDefinition,
 export const TOPICS: readonly TopicDefinition[] = [
   { id: "work", static: true, title: "Work" },
   { id: "work-threads", static: true, title: "Work threads" },
+  { id: "task-dashboards", static: true, title: "Task dashboards" },
   dataView("usage", { topic: "usage", live: true, title: "Usage & limits", actions: ["*"],
     render: (data, page) => page.h(page.views.Usage, { data, operation: page.operation, feedback: page.feedback, onConnect: page.connect,
       onSignIn: () => page.sidecar("capacity-login", "Sign in to Control Panel", "capacity.login") }) }),
@@ -137,7 +138,7 @@ export const TOPICS: readonly TopicDefinition[] = [
     render: (_data, page) => page.h(page.views.Utilities, { operation: page.operation, feedback: page.feedback, onCli: page.cli }) }),
 ];
 export const TOPIC_GROUPS = [
-  { title: "Operations", ids: ["work", "work-threads", "dispatch", "fleet", "usage", "presence", "workbench"] },
+  { title: "Operations", ids: ["work", "work-threads", "task-dashboards", "dispatch", "fleet", "usage", "presence", "workbench"] },
   { title: "Delivery", ids: ["mrs", "pipelines", "checks", "workflows", "visual-evidence"] },
   { title: "Diagnostics", ids: ["notifications", "agent-graph", "convergence-graph", "factory-durability", "sync"] },
   { title: "Setup & maintenance", ids: ["setup-health", "setup-wizard", "hygiene", "catalog", "utilities"] },

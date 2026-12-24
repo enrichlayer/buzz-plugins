@@ -288,7 +288,7 @@ function harness(t: TestContext, scenario: Scenario = {}) {
   return { calls, registered, read, render, page, panel, opened, requestedPanels, session, win };
 }
 
-const TITLES = Object.fromEntries(["Work", "Work threads", "Usage & limits", "Fleet", "Dispatch", "Merge requests", "Setup health",
+const TITLES = Object.fromEntries(["Work", "Work threads", "Task dashboards", "Usage & limits", "Fleet", "Dispatch", "Merge requests", "Setup health",
   "Hygiene", "Factory durability", "Agent graph", "Convergence", "Sync", "Pipelines", "Checks", "Notifications", "Workflows",
   "Team agents", "Visual evidence", "Local evidence sessions", "Catalog", "Setup wizard", "Utilities"].map((title) => [title, title]));
 
@@ -308,8 +308,9 @@ const EXPORTS = ["TOPIC_GROUPS", "VERSION", "WORKBENCH_PANEL_TARGET", "apply", "
   "inject", "issueNavigationTarget", "parseDeckEnvelope", "parseFactoryNotice", "readFleetSnapshot", "readTopicSnapshot",
   "relativeTime", "resetCountdown", "runDeckProcess", "usageAccounts", "workConversations", "workbenchArgs", "workflowArgs"];
 const PAGE_ICON_SHA256 = "f7f65a43c87cff868adb0d02b61dccc711eb8ac5e1398903cd20678836a134f2";
-// DECK_CSS and the shared component styles scoped to [data-el-deck] (src/standard.json, buzzComponentsRoot).
-const STYLESHEET_SHA256 = "071b7f69841f9acfc6f171c61c5483f14338a476f2bad4eb87f4aa35db7553fa";
+// DECK_CSS and the shared component styles scoped to [data-el-deck] (src/standard.json, buzzComponentsRoot), then the
+// Task dashboards view's styles.
+const STYLESHEET_SHA256 = "bb95bd5ad3f960ff258ad21246d562733126e5afa5070e4653545e203d20b6da";
 
 test("plugin.js exports exactly the names it always has, with the same constants", () => {
   assert.deepEqual(Object.keys(deck).sort(), EXPORTS);
@@ -317,7 +318,7 @@ test("plugin.js exports exactly the names it always has, with the same constants
   assert.deepEqual(deck.inject, ["react", "pages", "panels", "host", "navigation", "relay", "conversation"]);
   assert.equal(deck.WORKBENCH_PANEL_TARGET, "enrichlayer.deck:workbench");
   assert.deepEqual(deck.TOPIC_GROUPS, [
-    { title: "Operations", ids: ["work", "work-threads", "dispatch", "fleet", "usage", "presence", "workbench"] },
+    { title: "Operations", ids: ["work", "work-threads", "task-dashboards", "dispatch", "fleet", "usage", "presence", "workbench"] },
     { title: "Delivery", ids: ["mrs", "pipelines", "checks", "workflows", "visual-evidence"] },
     { title: "Diagnostics", ids: ["notifications", "agent-graph", "convergence-graph", "factory-durability", "sync"] },
     { title: "Setup & maintenance", ids: ["setup-health", "setup-wizard", "hygiene", "catalog", "utilities"] },
@@ -326,8 +327,8 @@ test("plugin.js exports exactly the names it always has, with the same constants
 
 test("apply registers two pages, two panels, one message renderer and one stylesheet, and nothing else", (t) => {
   const h = harness(t);
-  // The services apply itself reads; views read navigation later. No agent tools, settings or accessories.
-  assert.deepEqual([...h.read].sort(), ["conversation", "effect", "host", "pages", "panels", "react", "relay"]);
+  // The services apply itself reads; views read navigation later. reflect gives Buzz's own controls. No agent tools, settings or accessories.
+  assert.deepEqual([...h.read].sort(), ["conversation", "effect", "host", "pages", "panels", "react", "reflect", "relay"]);
   assert.equal(h.calls.length, 0, "apply starts no process and runs no host command");
   assert.deepEqual(h.registered.pages.map((page) => Object.keys(page)), [
     ["id", "title", "icon", "primary", "route", "component"], ["id", "title", "icon", "route", "component"]]);

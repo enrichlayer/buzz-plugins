@@ -4,6 +4,7 @@
 import type { JsonValue } from "@buzz/author";
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { createDeckController } from "./controller";
+import { DASHBOARDS_CSS } from "./dashboard-styles";
 import { createFactoryNotice } from "./factory-notices";
 import { inFactoryCommunity, parseFactoryNotice } from "./factory";
 import type { HostContext, RouteParams } from "./host";
@@ -17,6 +18,7 @@ import { createParts } from "./parts";
 import type { DeckRuntime } from "./runtime";
 import { embeddedBoundary, labelledCreateElement } from "./runtime";
 import { DECK_CSS, PAGE_RULES_CSS } from "./styles";
+import { createTaskDashboards } from "./view-dashboards";
 import { createOperatorViews } from "./views";
 import { readinessRoute, unboundWorkbenchId, workbenchRoute } from "./work";
 import { createWorkHome } from "./work-home";
@@ -32,7 +34,7 @@ export function apply(ctx: HostContext): void {
   const h = labelledCreateElement(React);
   // One stylesheet for the plugin, removed with it: the Operator's styles, then the shared component styles.
   const sheet = document.createElement("style");
-  sheet.textContent = DECK_CSS + BUZZ_COMPONENT_CSS + PAGE_RULES_CSS;
+  sheet.textContent = DECK_CSS + BUZZ_COMPONENT_CSS + PAGE_RULES_CSS + DASHBOARDS_CSS;
   document.head.appendChild(sheet);
   ctx.effect?.(() => () => sheet.remove());
   const host = ctx.host;
@@ -41,8 +43,9 @@ export function apply(ctx: HostContext): void {
   const rt: DeckRuntime = { ctx, host, controller, React, h, charts, Embedded: embeddedBoundary(React) };
   const ui = createParts(rt);
   const threads = createWorkThreads(rt, ui);
-  const DeckPage = createDeckPage(rt, ui, createOperatorViews(rt, ui, createMarkdown(rt)), createWorkHome(rt, threads), threads);
-  const { TaskDashboardPanel, WorkbenchPanel, WorkbenchLauncher } = createPanels(rt, ui, threads);
+  const panels = createPanels(rt, ui, threads);
+  const DeckPage = createDeckPage(rt, ui, createOperatorViews(rt, ui, createMarkdown(rt)), createWorkHome(rt, threads), threads, createTaskDashboards(rt, ui, threads, panels));
+  const { TaskDashboardPanel, WorkbenchPanel, WorkbenchLauncher } = panels;
   const { WorkThreadLinkPage } = threads;
   const FactoryNotice = createFactoryNotice(rt);
 
