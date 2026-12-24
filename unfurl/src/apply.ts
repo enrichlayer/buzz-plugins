@@ -157,7 +157,7 @@ export function apply(ctx: Context): void {
       component({ url, open, messageId, dismiss, size }) {
         const quietHere = useQuiet();
         const { isHidden, close } = useClose(url, messageId, dismiss);
-        return broker.matches(url) && !quietHere && !isHidden ? h(BrokerCard, { key: url, url, open, close, size, dismiss }) : null;
+        return (messageId || !broker.customer(url)) && broker.matches(url) && !quietHere && !isHidden ? h(BrokerCard, { key: url, url, open, close, size, dismiss }) : null;
       },
     });
   });

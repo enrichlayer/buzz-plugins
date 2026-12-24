@@ -6,6 +6,7 @@ import type { ButtonUi, SmallCardUi } from "./host";
 import type { Runtime } from "./runtime";
 import type { MediaItem } from "./types";
 import { videoThumbnail, type Videos } from "./youtube";
+import { LINK_MARKS } from "./standard/link-marks";
 import type { BrokerClient } from "./broker";
 
 /** The parts of the host's React the cards use (ctx.react). */
@@ -373,7 +374,8 @@ export function createCards(react: CardReact, runtime: Runtime, videos: Videos, 
         open: () => open?.() === true,
         loading: resolved === undefined,
         dismiss,
-        icon: lockMark(),
+        icon: resolved?.provider === "Intercom" ? h("svg", { viewBox: "0 0 24 24", width: 20, height: 20, "aria-hidden": true, fill: "currentColor" },
+          h("path", { d: LINK_MARKS.intercom, fillRule: "evenodd" })) : lockMark(),
         title: resolved?.title ?? hostLabel,
         caption,
       });

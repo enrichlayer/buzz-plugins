@@ -825,7 +825,7 @@ function cleanText(value, max) {
 	if (typeof value !== "string") return "";
 	return value.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim().slice(0, max).trim();
 }
-async function runHelperJson(host, args) {
+async function runHelperJson(host, args, deadline = 15e3) {
 	if (!spawnsBroker(host)) return null;
 	try {
 		let out = "";
@@ -837,7 +837,7 @@ async function runHelperJson(host, args) {
 		});
 		const timer = setTimeout(() => {
 			child.kill().catch(() => {});
-		}, 15e3);
+		}, deadline);
 		if (await child.exited.finally(() => clearTimeout(timer)) !== 0 || out.length > 65536 || !out.trim()) return null;
 		return JSON.parse(out);
 	} catch {
@@ -848,17 +848,35 @@ async function runHelperJson(host, args) {
 function createBrokerClient(getHost, now = Date.now) {
 	let hostPatterns = [];
 	let previewDrafts = false;
+	let customerHosts = [];
+	let active = 0;
+	const waiting = [];
+	function customer(url) {
+		return matchesBrokerHost(url, customerHosts);
+	}
+	async function localRead(url) {
+		if (active >= 3) await new Promise((resume) => waiting.push(resume));
+		else active++;
+		try {
+			return await runHelperJson(getHost(), ["unfurl", url], 4e4);
+		} finally {
+			const next = waiting.shift();
+			if (next) next();
+			else active--;
+		}
+	}
 	const cache = /* @__PURE__ */ new Map();
 	const inflight = /* @__PURE__ */ new Map();
 	async function refreshHosts() {
 		const parsed = await runHelperJson(getHost(), ["hosts"]);
 		const raw = isObject(parsed) && Array.isArray(parsed.hostPatterns) ? parsed.hostPatterns : [];
+		customerHosts = isObject(parsed) && Array.isArray(parsed.customerHosts) ? parsed.customerHosts.map(normalizeHostPattern).filter((p) => !!p && !p.startsWith("*.")) : [];
 		previewDrafts = isObject(parsed) && parsed.previewDrafts === true;
 		hostPatterns = raw.map(normalizeHostPattern).filter((p) => p !== null);
 		return hostPatterns;
 	}
 	function matches(url) {
-		return matchesBrokerHost(url, hostPatterns);
+		return customer(url) || matchesBrokerHost(url, hostPatterns);
 	}
 	function read(url) {
 		const entry = cache.get(url);
@@ -871,11 +889,11 @@ function createBrokerClient(getHost, now = Date.now) {
 		const existing = inflight.get(url);
 		if (existing) return existing;
 		const pending = (async () => {
-			const parsed = await runHelperJson(getHost(), ["unfurl", url]);
+			const parsed = customer(url) ? await localRead(url) : await runHelperJson(getHost(), ["unfurl", url]);
 			const rawCard = isObject(parsed) && isObject(parsed.card) ? parsed.card : null;
 			if (!rawCard) return null;
 			const title = cleanText(rawCard.title, 200);
-			const validUrl = publicUrl(rawCard.url) ?? publicUrl(url);
+			const validUrl = customer(url) ? publicUrl(url) : publicUrl(rawCard.url) ?? publicUrl(url);
 			if (!title || !validUrl) return null;
 			const card = {
 				title,
@@ -908,6 +926,7 @@ function createBrokerClient(getHost, now = Date.now) {
 	}
 	return {
 		matches,
+		customer,
 		read,
 		load,
 		refreshHosts,
@@ -1924,7 +1943,16 @@ function createCards(react, runtime, videos, ui, SmallCard = null, broker = null
 			open: () => open?.() === true,
 			loading: resolved === void 0,
 			dismiss,
-			icon: lockMark(),
+			icon: resolved?.provider === "Intercom" ? h("svg", {
+				viewBox: "0 0 24 24",
+				width: 20,
+				height: 20,
+				"aria-hidden": true,
+				fill: "currentColor"
+			}, h("path", {
+				d: LINK_MARKS.intercom,
+				fillRule: "evenodd"
+			})) : lockMark(),
 			title: resolved?.title ?? hostLabel,
 			caption
 		});
@@ -2590,7 +2618,7 @@ function apply(ctx) {
 			component({ url, open, messageId, dismiss, size }) {
 				const quietHere = useQuiet();
 				const { isHidden, close } = useClose(url, messageId, dismiss);
-				return broker.matches(url) && !quietHere && !isHidden ? h(BrokerCard, {
+				return (messageId || !broker.customer(url)) && broker.matches(url) && !quietHere && !isHidden ? h(BrokerCard, {
 					key: url,
 					url,
 					open,

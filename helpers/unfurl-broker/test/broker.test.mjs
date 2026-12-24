@@ -395,3 +395,43 @@ test("drafts require an explicit boolean in a private configuration", async t =>
     assert.equal((await loadBrokerConfig(path)).previewDrafts, enabled);
   }
 });
+
+test("customer cards are opt-in and read just the configured workspace or exact CRM host", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "customer-cards-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "config");
+  await writeFile(file, JSON.stringify({ customerCards: { intercomWorkspace: "alpha", twentyHost: "crm.example.org" } }), { mode: 0o600 });
+  const config = await loadBrokerConfig(file);
+  const conversationUrl = "https://app.intercom.com/a/inbox/alpha/inbox/shared/all/conversation/123#part_id=comment-2";
+  const calls = [];
+  const conversation = async (app, id) => {
+    calls.push([app, id]);
+    return { title: "Customer@example.org · Question", provider: "Intercom", badge: "Closed" };
+  };
+  for (const url of [conversationUrl.replace("alpha", "beta"), conversationUrl.replace(".com/", ".com.bad.org/"),
+    conversationUrl.replace("123", "123/help"), conversationUrl.replace(".com/", ".com:8443/")]) {
+    assert.equal(await unfurlViaBroker(url, config, { conversation }), null);
+  }
+  const card = await unfurlViaBroker(conversationUrl, config, { conversation });
+  assert.equal(card.title, "example.org · Question");
+  assert.equal(card.url, conversationUrl);
+  assert.deepEqual(calls, [["alpha", "123"]]);
+  const id = "12345678-1234-1234-1234-123456789abc";
+  const url = "https://crm.example.org/object/opportunity/" + id;
+  const deal = { id, name: "Renewal", stage: "IN_REVIEW", owner: "Alex", webUrl: url };
+  const record = async () => ({ deal, company: { items: [{ name: "Example" }] }, emails: ["do not include"] });
+  const crm = await unfurlViaBroker(url, config, { record });
+  assert.deepEqual(crm, { title: "Example · Renewal", badge: "In review", subtitle: "Alex", provider: "Twenty CRM", url });
+  assert.equal(await unfurlViaBroker(url.replace("abc", "def"), config, { record }), null);
+  assert.equal(await unfurlViaBroker(url.replace("opportunity", "user"), config, { record }), null);
+  const denied = await resolveViaBroker(url, config, { record: async () => { throw new Error("private text"); } });
+  assert.equal(denied.card, null);
+  assert.ok(!JSON.stringify(denied).includes("private text"));
+  if (process.platform !== "win32") {
+    const shared = join(dir, "shared");
+    await writeFile(shared, JSON.stringify({ customerCards: { intercomWorkspace: "alpha", twentyHost: "crm.example.org" } }), { mode: 0o644 });
+    const restricted = await loadBrokerConfig(shared);
+    assert.equal(restricted.intercomWorkspace, undefined);
+    assert.equal(restricted.twentyHost, undefined);
+  }
+});

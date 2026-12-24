@@ -308,3 +308,28 @@ test("a shared preview refreshes on return after expiry and keeps the original p
   assert.equal(card.caption, "Live preview · Up · FE-2088");
   assert.equal(card.url, url);
 });
+
+test("customer cards keep the original link and never read drafts, even with draft previews enabled", async t => {
+  const calls: string[] = [];
+  const { render, renderers, drawn } = harness(t, {
+    async spawn(_id: string, { args, onStdout }: { args: string[]; onStdout(data: string): void }) {
+      if (args[0] === "unfurl") calls.push(args[1]);
+      onStdout(JSON.stringify(args[0] === "hosts"
+        ? { customerHosts: ["app.intercom.com", "crm.example.org"], previewDrafts: true }
+        : { card: { title: "Example · Support", badge: "Closed", provider: "Intercom", subtitle: "Alex", url: "https://elsewhere.example.org/" } }));
+      return { exited: Promise.resolve(0), async kill() {} };
+    },
+  });
+  await React.act(async () => {});
+  const renderer = present(renderers["authenticated-broker"]);
+  const url = "https://app.intercom.com/a/inbox/alpha/inbox/conversation/123#part_id=2";
+  assert.ok(renderer.matches(url));
+  assert.ok(!renderer.matches("https://crm.example.org.invalid/object/company/123"));
+  await render(renderer.id, { url, size: "small" });
+  assert.deepEqual(calls, []);
+  await render(renderer.id, { url, messageId: "sent", size: "small" });
+  assert.equal(present(drawn.at(-1)).url, url);
+  assert.equal(present(drawn.at(-1)).title, "Example · Support");
+  assert.equal(present(drawn.at(-1)).caption, "Intercom · Closed · Alex");
+  assert.deepEqual(calls, [url]);
+});

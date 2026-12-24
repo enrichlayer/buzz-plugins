@@ -217,7 +217,12 @@ export async function loadBrokerConfig(configPath = defaultConfigPath(), options
     if (rule && privateOwner) titles.push(rule);
     else problems.push("Skipped an invalid Access title path or non-private configuration.");
   }
-  return { brokers, problems, titles, previewDrafts: privateOwner && parsed?.previewDrafts === true, wipLinearFallback: privateOwner && parsed?.wipLinearFallback === true };
+  const customer = privateOwner && parsed?.customerCards;
+  const twenty = normalizeHostPattern(customer?.twentyHost);
+  const twentyHost = twenty && !twenty.startsWith("*.") ? twenty : undefined;
+  const intercomWorkspace = typeof customer?.intercomWorkspace === "string" && /^[a-z0-9]{1,32}$/.test(customer.intercomWorkspace)
+    ? customer.intercomWorkspace : undefined;
+  return { brokers, problems, titles, twentyHost, intercomWorkspace, previewDrafts: privateOwner && parsed?.previewDrafts === true, wipLinearFallback: privateOwner && parsed?.wipLinearFallback === true };
 }
 
 /** Return ONLY the configured host patterns — never broker URLs or tokens. */
@@ -325,9 +330,95 @@ async function wipIssueCard(target, lookup) {
  * `no-broker`, `not-configured`, `broker-refused` or `broker-unreachable`. A message names a header or an
  * environment variable, never a value.
  */
-export async function resolveViaBroker(rawUrl, config, { fetchImpl = globalThis.fetch, lookupIssue = readIssue, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+// Local opt-in only. Never send a pasted URL, query or fragment to an API or executable.
+const intercomHost = "app.intercom.com";
+const conversationPath = /^\/a\/(?:inbox\/([a-z0-9]+)\/inbox(?:\/[\w-]+){0,2}\/conversation|apps\/([a-z0-9]+)\/(?:inbox\/(?:[\w-]+\/){0,3})?conversations?)\/([1-9]\d{0,19})\/?$/;
+const recordPath = /^\/object\/(opportunity|interaction|company)\/([a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})\/?$/;
+const words = value => cleanText(value, 60).toLowerCase().replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
+const labels = (...parts) => parts.map(x => cleanText(x, 100)).filter(Boolean).join(" · ");
+const toolPath = name => process.platform === "darwin" ? join(homedir(), "Library", "pnpm", name) : name;
+
+async function readConversation(app, id, fetchImpl) {
+  const { stdout } = await promisify(execFile)(toolPath("el-vault"), ["read", "EL_ACCESS_INTERCOM_TOKEN"],
+    { cwd: homedir(), timeout: 8000, maxBuffer: 8192 });
+  const token = headerValue(stdout);
+  if (!token) return;
+  const signal = AbortSignal.timeout(12000);
+  async function get(path) {
+    const response = await fetchImpl("https://api.intercom.io/" + path, {
+      redirect: "error", signal, headers: { accept: "application/json", "Intercom-Version": "2.11", authorization: "Bearer " + token },
+    });
+    if (!response.ok) throw new Error("Intercom refused the read.");
+    return response.json();
+  }
+  if ((await get("me"))?.app?.id_code !== app) return;
+  const c = await get("conversations/" + id + "?display_as=plaintext");
+  if (String(c?.id) !== id) return;
+  const assignee = String(c.admin_assignee_id);
+  const admin = /^[1-9]\d{0,19}$/.test(assignee) ? await get("admins/" + assignee).catch(() => null) : null;
+  const sender = c.source?.author;
+  const domain = /@([a-z0-9.-]+\.[a-z]{2,})$/i.exec(sender?.email ?? "")?.[1];
+  const customer = ["user", "lead", "contact"].includes(sender?.type) ? cleanText(sender.name, 80) || domain : "";
+  const subject = cleanText(c.title, 150) || cleanText(c.source?.subject, 200).replace(/<[^>]*>/g, "").trim();
+  return {
+    title: labels(customer, subject) || "Conversation #" + id,
+    provider: "Intercom", badge: words(c.state) || "Conversation", subtitle: admin?.name,
+  };
+}
+
+async function readRecord(kind, id) {
+  const args = kind === "opportunity" ? ["deal-status", id, "--limit", "1", "--fields", "deal,company,plan"] :
+    kind === "company" ? ["company", "show", id, "--limit", "1", "--fields", "company"] :
+    ["interaction", "show", id, "--fields", "interaction,company"];
+  const { stdout } = await promisify(execFile)(toolPath("el-twenty"), ["crm", ...args],
+    { cwd: homedir(), timeout: 35000, maxBuffer: 1024 * 1024 });
+  return JSON.parse(stdout);
+}
+
+export function customerHosts(config) {
+  return [config.intercomWorkspace && intercomHost, config.twentyHost].filter(Boolean);
+}
+
+async function customerCard(url, config, { fetchImpl, conversation = readConversation, record = readRecord }) {
+  if (url.port) return;
+  if (url.hostname === intercomHost && config.intercomWorkspace) {
+    const match = conversationPath.exec(url.pathname);
+    if (!match || (match[1] ?? match[2]) !== config.intercomWorkspace) return;
+    return conversation(config.intercomWorkspace, match[3], fetchImpl);
+  }
+  const match = recordPath.exec(url.pathname);
+  if (!match || url.hostname !== config.twentyHost) return;
+  const [, kind, id] = match;
+  const data = await record(kind, id);
+  const item = kind === "opportunity" ? data.deal : data[kind];
+  if (item?.id !== id || (item.webUrl && item.webUrl !== url.origin + "/object/" + kind + "/" + id)) return;
+  const provider = "Twenty CRM";
+  if (kind === "company") return { title: item.name, provider, badge: "Company", subtitle: labels(item.segment, item.domain) };
+  if (kind === "interaction") return { title: item.name, provider, badge: words(item.interactionType) || "Interaction",
+    subtitle: labels(data.company?.name, item.nextStepDate && "Next " + item.nextStepDate.slice(0, 10)) };
+  const company = cleanText(data.company?.items?.[0]?.name, 100);
+  const name = cleanText(item.name, 150);
+  return { title: company && !name.toLowerCase().includes(company.toLowerCase()) ? labels(company, name) : name,
+    provider, badge: words(item.stage) || "Opportunity", subtitle: labels(item.owner, data.plan?.active?.title) };
+}
+
+export async function resolveViaBroker(rawUrl, config, { fetchImpl = globalThis.fetch, lookupIssue = readIssue, conversation, record, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const targetUrl = parseHttpsUrl(rawUrl);
   if (!targetUrl) return { card: null, error: "no-broker", message: "Not an https:// link." };
+  if (customerHosts(config).includes(targetUrl.hostname)) {
+    try {
+      const payload = await customerCard(targetUrl, config, { fetchImpl, conversation, record });
+      const card = sanitizeBrokerCard(payload, targetUrl.href);
+      if (card) {
+        for (const key of ["title", "subtitle", "badge"]) {
+          if (card[key]) card[key] = card[key].replace(/[^\s@]+@([^\s@]+)/g, "$1");
+        }
+      }
+      return { card };
+    } catch {
+      return { card: null, error: "broker-unreachable", message: "Customer preview unavailable." };
+    }
+  }
   const rule = config.titles?.find(path => path.origin === targetUrl.origin &&
     (path.pathname.endsWith("/") ? targetUrl.pathname.startsWith(path.pathname) : targetUrl.pathname === path.pathname));
   if (rule) return localTitle(targetUrl, rule, fetchImpl, timeoutMs);
@@ -396,7 +487,7 @@ async function main(argv) {
   const [command, target] = argv;
   const config = await loadBrokerConfig();
   if (command === "hosts") {
-    process.stdout.write(JSON.stringify({ hostPatterns: listHostPatterns(config), ...(config.previewDrafts ? { previewDrafts: true } : {}) }) + "\n");
+    process.stdout.write(JSON.stringify({ hostPatterns: listHostPatterns(config), customerHosts: customerHosts(config), ...(config.previewDrafts ? { previewDrafts: true } : {}) }) + "\n");
     return;
   }
   if (command === "unfurl" && target) {

@@ -230,3 +230,16 @@ repository:
 source there, never the copy. This plugin carries the core files and the optional `linear-link-urls`, `link-marks`
 and `short-links` modules (the short names and marks of Linear, Intercom and GitLab links), listed in
 `src/standard.json`.
+
+### Customer cards on this device
+
+Install the current local helper as described above. In the private brokers.json file, add
+`"customerCards": { "intercomWorkspace": "yourappid", "twentyHost": "crm.example.org" }`
+and reload the plugin. Either field can be omitted. Only sent messages use these previews.
+
+For app.intercom.com, the helper uses el-vault to read EL_ACCESS_INTERCOM_TOKEN, checks the workspace
+with Intercom and reads the conversation subject, customer name or domain, state and assignee.
+For Twenty, it uses el-twenty with your configured access to read an opportunity, company or interaction.
+Use the exact host of your Twenty instance. The helper returns only card fields, leaves the original link
+intact and never forwards these links to the public preview service. Status refreshes when you return
+after a minute. A missing reader or denied request leaves the original inline link.

@@ -70,7 +70,7 @@ function cleanText(value: unknown, max: number): string {
     .trim();
 }
 
-async function runHelperJson(host: unknown, args: readonly string[]): Promise<unknown> {
+async function runHelperJson(host: unknown, args: readonly string[], deadline = 15_000): Promise<unknown> {
   if (!spawnsBroker(host)) return null;
   try {
     let out = "";
@@ -78,7 +78,7 @@ async function runHelperJson(host: unknown, args: readonly string[]): Promise<un
       args,
       onStdout(chunk) { if (out.length <= 65_536) out += chunk.slice(0, 65_537 - out.length); },
     });
-    const timer = setTimeout(() => { void child.kill().catch(() => {}); }, 15_000);
+    const timer = setTimeout(() => { void child.kill().catch(() => {}); }, deadline);
     const code = await child.exited.finally(() => clearTimeout(timer));
     if (code !== 0 || out.length > 65_536 || !out.trim()) return null;
     return JSON.parse(out);
@@ -92,6 +92,7 @@ export interface BrokerClient {
   readonly previewDrafts: boolean;
   /** Whether `url` matches one of the user's locally configured broker host patterns. */
   matches(url: string): boolean;
+  customer(url: string): boolean;
   /** Current cached result for `url`, or undefined while unrequested/pending. */
   read(url: string): BrokerCard | null | undefined;
   /** Fetch (or reuse in-flight/cached) broker card for `url`. */
@@ -104,19 +105,36 @@ export interface BrokerClient {
 export function createBrokerClient(getHost: () => unknown, now = Date.now): BrokerClient {
   let hostPatterns: string[] = [];
   let previewDrafts = false;
+  let customerHosts: string[] = [];
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  function customer(url: string) {
+    return matchesBrokerHost(url, customerHosts);
+  }
+  async function localRead(url: string) {
+    if (active >= 3) await new Promise<void>(resume => waiting.push(resume));
+    else active++;
+    try { return await runHelperJson(getHost(), ["unfurl", url], 40_000); }
+    finally {
+      const next = waiting.shift();
+      if (next) next(); else active--;
+    }
+  }
   const cache = new Map<string, { card: BrokerCard; expires: number }>();
   const inflight = new Map<string, Promise<BrokerCard | null>>();
 
   async function refreshHosts(): Promise<readonly string[]> {
     const parsed = await runHelperJson(getHost(), ["hosts"]);
     const raw = isObject(parsed) && Array.isArray(parsed.hostPatterns) ? parsed.hostPatterns : [];
+    customerHosts = isObject(parsed) && Array.isArray(parsed.customerHosts)
+      ? parsed.customerHosts.map(normalizeHostPattern).filter((p): p is string => !!p && !p.startsWith("*.")) : [];
     previewDrafts = isObject(parsed) && parsed.previewDrafts === true;
     hostPatterns = raw.map(normalizeHostPattern).filter((p): p is string => p !== null);
     return hostPatterns;
   }
 
   function matches(url: string): boolean {
-    return matchesBrokerHost(url, hostPatterns);
+    return customer(url) || matchesBrokerHost(url, hostPatterns);
   }
 
   function read(url: string): BrokerCard | null | undefined {
@@ -131,13 +149,13 @@ export function createBrokerClient(getHost: () => unknown, now = Date.now): Brok
     const existing = inflight.get(url);
     if (existing) return existing;
     const pending = (async () => {
-      const parsed = await runHelperJson(getHost(), ["unfurl", url]);
+      const parsed = customer(url) ? await localRead(url) : await runHelperJson(getHost(), ["unfurl", url]);
       const rawCard = isObject(parsed) && isObject(parsed.card) ? parsed.card : null;
       if (!rawCard) {
         return null;
       }
       const title = cleanText(rawCard.title, 200);
-      const validUrl = publicUrl(rawCard.url) ?? publicUrl(url);
+      const validUrl = customer(url) ? publicUrl(url) : publicUrl(rawCard.url) ?? publicUrl(url);
       if (!title || !validUrl) {
         return null;
       }
@@ -170,5 +188,5 @@ export function createBrokerClient(getHost: () => unknown, now = Date.now): Brok
     return pending;
   }
 
-  return { matches, read, load, refreshHosts, get previewDrafts() { return previewDrafts; } };
+  return { matches, customer, read, load, refreshHosts, get previewDrafts() { return previewDrafts; } };
 }
