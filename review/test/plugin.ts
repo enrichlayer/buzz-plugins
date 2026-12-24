@@ -15,5 +15,6 @@ export const {
   parseReviewOpen, readConfirmedReviews, readReviewById, readReviewDecisionFeed, resolveReviewThread, reviewActors,
   reviewEventInput, reviewFindings, reviewModel, reviewOpenCommand, reviewOpenInput, reviewOpenSatisfied,
   reviewRequestInput, reviewRoute, reviewThreadInput, reviewsInThread, searchDiff, serviceKeyConfig, serviceKeyOverride,
+  changeRoute, currentChangeVerdict, isChangeRecord, isChangeSummary, pastedChange,
   sha256, splitDiffRows, statusForReview, teamServiceTrust, verifyReviewConversation, viewedFiles,
 } = plugin;

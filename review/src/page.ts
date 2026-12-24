@@ -1,5 +1,7 @@
 // The Reviews page: a channel's reviews, requested from you or authored by you, and the review opened from them.
 import type { ChangeEvent } from "react";
+import { changeRoute, type ChangeRoute } from "./change-record";
+import type { ChangeViews } from "./change-views";
 import type { ChannelTools } from "./channel-tools";
 import { HEX64 } from "./constants";
 import type { DecisionViews } from "./decisions";
@@ -23,11 +25,11 @@ import type { WorkspaceViews } from "./workspace";
 type ReviewsPageParts = Pick<
   WorkspaceViews & ThreadViews & ChannelTools & DecisionViews & RelayHooks,
   "Workspace" | "ReviewThreadEntry" | "ReviewOpenForm" | "ChannelLinks" | "DevelopmentKeysNotice" | "useArtifactEvents" | "useServiceKeys"
-> & Pick<GitLabConnectionViews, "GitLabSection">;
+> & Pick<GitLabConnectionViews, "GitLabSection"> & ChangeViews;
 
 export function createReviewsPage(
   rt: ReviewRuntime,
-  { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, DevelopmentKeysNotice, useArtifactEvents, useServiceKeys, GitLabSection }: ReviewsPageParts,
+  { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, DevelopmentKeysNotice, useArtifactEvents, useServiceKeys, GitLabSection, ChangeReviews, ChangeLinkForm }: ReviewsPageParts,
 ) {
   const { ctx, React, h, ChoiceList, useReviewStyles, useConnection, pageSection } = rt;
   const { useEffect, useRef, useState, useSyncExternalStore } = React;
@@ -39,13 +41,20 @@ export function createReviewsPage(
     const route = reviewRoute(params);
     // The review panel's Connect GitLab opens the page here: the GitLab section, scrolled to and focused.
     const connect = isConnectRoute(params);
+    // A recorded change review (change-views.ts): the one the page was opened for, or where the person went from it.
+    const [moved, setMoved] = useState<Readonly<{ to: ChangeRoute | null; from?: string | undefined }> | null>(null);
+    const target = navigation?.target;
+    useEffect(() => setMoved(null), [target]);
+    const change = moved ? moved.to : changeRoute(params);
+    const go = (to: ChangeRoute | null) => setMoved({ to, from: change?.change });
     useReviewStyles();
     const { connection, session } = useConnection();
     if (!session) return pageSection(h("h1", { "data-el-page-title": "" }, "Reviews"), h("p", { role: "status", className: "el-review-status" }, "Connect to a community to load reviews."),
       h(GitLabSection, { focus: connect }));
+    if (change) return h(ChangeReviews, { route: change, viewer: session.viewer, go, from: moved?.from });
     const scope = connection.scope ?? session.scope;
     const storageKey = scope && session.viewer ? "enrichlayer.review.navigation.v1." + JSON.stringify([scope, session.viewer]) : null;
-    return h(ReviewBrowser, { key: JSON.stringify([scope, session.viewer, connection.generation, route]), session, scope, storageKey, route, connect });
+    return h(ReviewBrowser, { key: JSON.stringify([scope, session.viewer, connection.generation, route]), session, scope, storageKey, route, connect, openChange: go });
   }
 
   /** A review in the list: its root and model. */
@@ -98,8 +107,8 @@ export function createReviewsPage(
   type BrowserResult = BrowserListing & Readonly<{ channel: string }>;
   /** What a channel lookup found: the channel, that it is missing, or that the lookup failed, for one intent. */
   type ChannelLookup = Readonly<{ intent: object; found?: ReviewChannel | null; missing?: boolean; failed?: true }>;
-  type ReviewBrowserProps = Readonly<{ session: RelaySession; scope: string; storageKey: string | null; route: ReviewRoute | null; connect: boolean }>;
-  function ReviewBrowser({ session, scope, storageKey, route, connect }: ReviewBrowserProps) {
+  type ReviewBrowserProps = Readonly<{ session: RelaySession; scope: string; storageKey: string | null; route: ReviewRoute | null; connect: boolean; openChange(route: ChangeRoute | null): void }>;
+  function ReviewBrowser({ session, scope, storageKey, route, connect, openChange }: ReviewBrowserProps) {
     const channels = useSyncExternalStore(session.channels.subscribeList, session.channels.list, session.channels.list);
     const [initial] = useState((): Readonly<{ channel: string; review: string }> => {
       if (route) return route;
@@ -294,7 +303,8 @@ export function createReviewsPage(
         setPending(eventId.trim().toLowerCase());
       } },
         h("label", { className: "el-review-field" }, "Open a review by event ID", h("input", { "aria-label": "Review event ID", placeholder: "Paste a review event ID", value: eventId, onChange: (event: ChangeEvent<HTMLInputElement>) => setEventId(event.target.value), style: styles.input })),
-        h("button", { type: "submit", "data-el-button": "outline", style: styles.button, disabled: opening || !channel || !eventId.trim() }, opening ? "Opening…" : "Open review")))),
+        h("button", { type: "submit", "data-el-button": "outline", style: styles.button, disabled: opening || !channel || !eventId.trim() }, opening ? "Opening…" : "Open review"))),
+        h("details", { className: "el-review-open-form-wrap" }, h("summary", null, "Open a change record"), h(ChangeLinkForm, { go: openChange }))),
       openError ? h("p", { role: "alert" }, openError) : null,
       !channel && channelId && listReady ? h("div", null,
         h("p", { role: "status", className: "el-review-status" }, checked?.failed ? "Could not check access to the selected channel."

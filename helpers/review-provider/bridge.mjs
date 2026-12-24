@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { forgeLink, parseDiff, reviewFindings } from "../../review/plugin.js";
 import { loadHostedDiff } from "../../shared/review-source/index.js";
 import { nodeHost } from "../../shared/review-source/node-host.mjs";
+import { ChangeRecordRefusal, changeRecords } from "./change-records.mjs";
 
 const exec = promisify(execFile);
 const configDir = join(homedir(), ".config", "enrichlayer");
@@ -16,6 +17,8 @@ class Refusal extends Error {}
 function check(ok, message) { if (!ok) throw new Refusal(message); }
 const digest = obj => createHash("sha256").update(JSON.stringify(obj)).digest("hex");
 const sha = /^[0-9a-f]{40}$/;
+/** Reads of recorded change reviews. Their errors carry a code; a helper from before them answers without one. */
+const recordActions = ["change", "changes"];
 
 async function elGit(cwd, args) {
   try {
@@ -99,7 +102,12 @@ function githubThreads(comments, general, reviews) {
 }
 
 export async function provider(req, config, transport) {
-  check(/^[0-9a-f]{64}$/.test(config.viewer) && config.viewer === req.viewer, "Buzz identity is not linked on this computer.");
+  const records = recordActions.includes(req.action);
+  if (!/^[0-9a-f]{64}$/.test(config.viewer) || config.viewer !== req.viewer) {
+    const message = "Buzz identity is not linked on this computer.";
+    throw records ? new ChangeRecordRefusal("identity", message) : new Refusal(message);
+  }
+  if (records) return changeRecords(req, transport);
   if (req.action === "artifacts") return artifacts(req, config);
   if (req.action === "inbox") {
     const items = [];
@@ -214,22 +222,24 @@ export async function provider(req, config, transport) {
 }
 
 if (process.argv[1] && await realpath(process.argv[1]).catch(() => "") === fileURLToPath(import.meta.url)) {
-  let lock;
+  let lock, records = false;
   try {
     check(process.argv.length === 2, "This helper accepts only JSON on stdin.");
     let input = "";
     process.stdin.setEncoding("utf8");
     for await (const chunk of process.stdin) { input += chunk; check(input.length <= 500000, "Request too large."); }
     const req = JSON.parse(input);
+    records = recordActions.includes(req.action);
     const config = JSON.parse(await readFile(join(configDir, "review-provider.json"), "utf8"));
-    if (!["read","inbox","artifacts"].includes(req.action)) {
+    if (!["read","inbox","artifacts",...recordActions].includes(req.action)) {
       const path = join(configDir, "review-" + digest(req.url) + ".lock");
       await mkdir(path, { mode: 0o700 });
       lock = path;
     }
     console.log(JSON.stringify(await provider(req, config)));
   } catch (e) {
-    console.log(JSON.stringify({ error: e instanceof Refusal ? e.message : "Check the local review helper configuration, provider access and pending writes. Refresh before retrying." }));
+    console.log(JSON.stringify({ ...(records ? { code: e instanceof ChangeRecordRefusal ? e.code : "setup" } : {}),
+      error: e instanceof Refusal || e instanceof ChangeRecordRefusal ? e.message : "Check the local review helper configuration, provider access and pending writes. Refresh before retrying." }));
     process.exitCode = 1;
   } finally { if (lock) await rmdir(lock); }
 }

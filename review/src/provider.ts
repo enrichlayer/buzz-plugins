@@ -3,6 +3,7 @@
 import { MAX_DIFF } from "./constants";
 import { loadLocalDiff } from "./diff-source";
 import { spawns, type ReviewHost } from "./host";
+import { errorText } from "./standard/errors";
 import type { DiffLine, SignedEvent } from "./types";
 
 export function hostedCloneUrls(values: readonly string[]) {
@@ -26,6 +27,19 @@ export function forgeLink(url: string): ForgeLink | null {
 /** A request to the helper: its action and that action's fields, sent as JSON on its stdin. */
 export type ProviderRequest<A extends keyof ProviderAnswers = keyof ProviderAnswers> = Readonly<{ action: A; [field: string]: unknown }>;
 
+/** The helper could not be started: it is not installed. */
+export class HelperMissing extends Error {}
+/** The helper ended with an error: its own (`answered`), with a code when it gives one, or none because it stopped. */
+export class HelperRefusal extends Error {
+  readonly answered: boolean;
+  readonly code: string | undefined;
+  constructor(answer: Readonly<{ error?: string; code?: string }>) {
+    super(answer.error || "Review helper stopped. Refresh before retrying.");
+    this.answered = Boolean(answer.error);
+    this.code = answer.code;
+  }
+}
+
 /** Runs the helper once and returns its answer to the action. */
 export function providerCall(host: ReviewHost, input: ProviderRequest<"read"> & { titleOnly: true }, signal?: AbortSignal): Promise<Pick<ProviderReview, "url" | "title">>;
 export function providerCall<A extends keyof ProviderAnswers>(host: ReviewHost, input: ProviderRequest<A>, signal?: AbortSignal): Promise<ProviderAnswers[A]>;
@@ -36,7 +50,7 @@ export async function providerCall<A extends keyof ProviderAnswers>(host: Review
   if (!spawns(host)) throw new Error("The review helper requires the desktop host.");
   const child = await host.spawn("review-provider", { args: [], onStdout(chunk) {
     if (data.length <= MAX_DIFF * 4) data += chunk;
-  } });
+  } }).catch((cause: unknown) => { throw new HelperMissing(errorText(cause), { cause }); });
   const stop = () => child.kill();
   signal?.addEventListener("abort", stop, { once: true });
   const timer = setTimeout(stop, 180000);
@@ -47,8 +61,8 @@ export async function providerCall<A extends keyof ProviderAnswers>(host: Review
     signal?.throwIfAborted();
     if (data.length > MAX_DIFF * 4) throw new Error("Review exceeds the desktop size limit.");
     // Untyped boundary: the desktop helper's JSON answer (helpers/review-provider/bridge.mjs), read as it always was.
-    const result = JSON.parse(data || "{}") as ProviderAnswers[A] & Readonly<{ error?: string }>;
-    if (code || result.error) throw new Error(result.error || "Review helper stopped. Refresh before retrying.");
+    const result = JSON.parse(data || "{}") as ProviderAnswers[A] & Readonly<{ error?: string; code?: string }>;
+    if (code || result.error) throw new HelperRefusal(result);
     return result;
   } finally {
     clearTimeout(timer);
@@ -199,4 +213,7 @@ export type ProviderAnswers = {
   comment: ProviderReview;
   resolve: ProviderReview;
   reopen: ProviderReview;
+  /** A recorded change review, and a workspace's: checked where they are read (change-record.ts). */
+  change: Readonly<Record<string, unknown>>;
+  changes: Readonly<Record<string, unknown>>;
 };

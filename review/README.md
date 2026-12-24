@@ -15,6 +15,11 @@ GitLab merge request linked in a channel or a DM with your own GitLab access (th
 save), read-only. With the desktop review helper it also shows a linked GitHub pull request, and posts comments and
 resolutions to either.
 
+It shows the recorded review of a jj change: what `el-git factory change review` stored for one change of a Factory
+workspace (verdict, findings, checks and diff identity), and the list of a workspace's reviewed changes. This replaces
+the hosted Workbench's change pages. A verdict counts only for the diff it reviewed: when the diff has changed since,
+the page says the verdict does not cover the current one.
+
 Repository links such as `https://github.com/owner/project` open a summary with the owner, description, stars, language and default branch. Reviews reads these fields through `gh repo view` on desktop or from the public GitHub API. The GitHub plugin’s **Open GitHub links in Buzz** setting still controls repository links when that plugin is active.
 
 ## How to use it
@@ -49,6 +54,13 @@ apart. Select one to open it.
   **Request changes**.
 - **Request a review** queues a request for a review worker to turn into a review root. **Open by event ID** opens a
   review that is not listed.
+- **Open a change record** takes a Workbench change link, `workspace ID/change ID`, or a workspace ID for its list.
+  Reviews are recorded per workspace, so a link that names only the change asks for the workspace. Other plugins link
+  here with `buzz://plugin?id=enrichlayer.review&page=reviews&route.workspace=<workspace ID>&route.change=<change ID>`;
+  without `route.change` it opens the workspace's list. Records are read only on desktop, by the review helper
+  (set up as `docs/review-providers.md` in the plugins' repository says). The page says when the helper is missing or
+  out of date, when Vault access is needed and when the service can't be reached. Records are kept in memory only, and
+  a failed refresh leaves the last one, dated.
 
 When Buzz can show a review's discussion thread, the review opens in that thread. In a thread, the card above the
 composer shows the reviews in it, and **Inspect change** or **Visual evidence** opens the review beside the thread.
@@ -71,7 +83,8 @@ The manifest asks for host access to the desktop app:
 - `files`: to open the local checkout you name, read only.
 - `processes`: `git` and `jj` read a local checkout's diff, and never fetch, move refs, merge or publish;
   `enrichlayer-review-provider`, the optional desktop review helper, reads hosted diffs and linked GitLab and GitHub
-  reviews and posts the comments you send; `glab`, the GitLab CLI, always as `glab api --hostname gitlab.com --method
+  reviews, posts the comments you send, and reads recorded change reviews (`GET` only, with access it gets from Vault
+  and never passes to the plugin); `glab`, the GitLab CLI, always as `glab api --hostname gitlab.com --method
   GET <path>`, reads the account it is signed in as and a linked merge request, its changes and its discussions.
   Reviews never reads glab's configuration or token.
 - `networkOrigins`: `https://gitlab.com`, to read the same with your GitLab token when the GitLab CLI is not signed

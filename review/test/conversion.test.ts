@@ -133,9 +133,9 @@ test("the module exports the same names", () => {
   assert.deepEqual(Object.keys(plugin).sort(), [
     "CHANGE_STATUS_TYPE", "GITLAB_ACCESS_STORAGE", "GITLAB_TOKEN_STORAGE", "REVIEW_OPEN_LABEL", "REVIEW_PROTOCOL", "SERVICE_CONFIG_STORAGE", "SERVICE_CONFIG_TYPE",
     "SERVICE_KEYS", "SERVICE_KEY_CHANNEL", "SERVICE_ROOT_KEYS", "VERSION", "apply", "bundleVerdict", "bundleVerdictInput",
-    "canResolveThread", "cardAction", "checkProviderTarget", "computeDiffIdentity", "diffHunkEpochs", "discoverReviewPage", "discoverReviews", "forgeLink",
-    "gitlabReasonText", "glabTransport", "hasOpaqueBinaryChange", "inject", "loadLocalDiff", "loadReviewDiff", "markFileViewed", "mergeRequestInput", "messageLinks",
-    "parseBundle", "parseChangeStatus", "parseDiff", "parseReviewOpen", "readConfirmedReviews", "readGitLabReview", "readReviewById",
+    "canResolveThread", "cardAction", "changeRoute", "checkProviderTarget", "computeDiffIdentity", "currentChangeVerdict", "diffHunkEpochs", "discoverReviewPage", "discoverReviews", "forgeLink",
+    "gitlabReasonText", "glabTransport", "hasOpaqueBinaryChange", "inject", "isChangeRecord", "isChangeSummary", "loadLocalDiff", "loadReviewDiff", "markFileViewed", "mergeRequestInput", "messageLinks",
+    "parseBundle", "parseChangeStatus", "parseDiff", "parseReviewOpen", "pastedChange", "readConfirmedReviews", "readGitLabReview", "readReviewById",
     "readReviewDecisionFeed", "readerKind", "resolveReviewThread", "reviewActors", "reviewEventInput", "reviewFindings", "reviewModel",
     "reviewOpenCommand", "reviewOpenInput", "reviewOpenSatisfied", "reviewRequestInput", "reviewRoute",
     "reviewThreadInput", "reviewsInThread", "searchDiff", "serviceKeyConfig", "serviceKeyOverride", "sha256",

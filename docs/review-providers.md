@@ -37,6 +37,23 @@ can use hosted mode in the panel. Each read obtains fresh Factory access and
 uses a new temporary repository. GitLab replay commits may have different IDs.
 Local Git and JJ remain available. The helper does not grant repository access.
 
+## Recorded change reviews
+
+The actions `change` (`workspace`, `change`) and `changes` (`workspace`) read what `el-git factory change review`
+recorded, for the Reviews page's change records. Send them with `viewer`, like the others:
+
+```json
+{"action":"change","viewer":"<Buzz public key>","workspace":"<64 hex>","change":"<jj change id>"}
+```
+
+The helper sends one GET to the Workbench service and follows no redirect. It gets the service's address and token from
+`EL_VE_SANDBOX_BRIDGE_URL` and `EL_VE_SANDBOX_BRIDGE_TOKEN` when both are set, otherwise from `el-vault read`, so
+`el-vault` must be on Buzz's PATH and signed in (`el-vault login`). The token never appears in an answer or an error.
+`change` answers `record: null` only when the service says there is none; every other failure has a `code` (`setup`,
+`identity`, `credentials`, `forbidden`, `unreachable`, `unexpected`, `request`). A helper installed before these
+actions answers them with an error without a code, and the page asks for an update: install the current
+`helpers/review-provider/` folder whole, because `bridge.mjs` imports `change-records.mjs`.
+
 ## Sending and verifying
 
 Add a canonical MR or PR URL to writeUrls to enable posting there. Remove it to

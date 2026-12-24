@@ -168,6 +168,11 @@ async function loadLocalDiff(host, adapter, directory, review, signal) {
 		signal?.removeEventListener("abort", stop);
 	}
 }
+// src/standard/errors.ts
+/** An error's message as a page shows it: an Error's message, and any other thrown value as String(value). */
+function errorText(error) {
+	return error instanceof Error ? error.message : String(error);
+}
 // src/provider.ts
 function hostedCloneUrls(values) {
 	return values.filter((url) => /^https:\/\/[a-f0-9]{32}\.artifacts\.cloudflare\.net\/git\/[\w-]+\/[\w.-]+\.git$/.test(url));
@@ -185,6 +190,18 @@ function forgeLink(url) {
 		name: host === "github" ? "GitHub" : "GitLab"
 	};
 }
+/** The helper could not be started: it is not installed. */
+var HelperMissing = class extends Error {};
+/** The helper ended with an error: its own (`answered`), with a code when it gives one, or none because it stopped. */
+var HelperRefusal = class extends Error {
+	answered;
+	code;
+	constructor(answer) {
+		super(answer.error || "Review helper stopped. Refresh before retrying.");
+		this.answered = Boolean(answer.error);
+		this.code = answer.code;
+	}
+};
 async function providerCall(host, input, signal) {
 	let data = "";
 	signal?.throwIfAborted();
@@ -194,6 +211,8 @@ async function providerCall(host, input, signal) {
 		onStdout(chunk) {
 			if (data.length <= 67108864) data += chunk;
 		}
+	}).catch((cause) => {
+		throw new HelperMissing(errorText(cause), { cause });
 	});
 	const stop = () => child.kill();
 	signal?.addEventListener("abort", stop, { once: true });
@@ -205,7 +224,7 @@ async function providerCall(host, input, signal) {
 		signal?.throwIfAborted();
 		if (data.length > 67108864) throw new Error("Review exceeds the desktop size limit.");
 		const result = JSON.parse(data || "{}");
-		if (code || result.error) throw new Error(result.error || "Review helper stopped. Refresh before retrying.");
+		if (code || result.error) throw new HelperRefusal(result);
 		return result;
 	} finally {
 		clearTimeout(timer);
@@ -428,6 +447,671 @@ function createCardReader(rt) {
 			refresh
 		]);
 		return value?.key === key && value.access === access ? value.data : void 0;
+	};
+}
+// src/change-record.ts
+/** Factory workspace ids are 64 hex; jj change ids are the letters k to z. */
+var WORKSPACE_ID = /^[0-9a-f]{64}$/;
+var CHANGE_ID = /^[k-z]{12,64}$/;
+var VERDICTS$1 = ["approve", "changes-requested"];
+var SOURCES = [
+	"reviewed",
+	"carried",
+	"author-decision"
+];
+var CHECK_STATES = [
+	"passed",
+	"failed",
+	"unavailable"
+];
+var CHECK_TESTS = [
+	"none",
+	"related",
+	"full"
+];
+var DISPOSITIONS$1 = [
+	"open",
+	"question",
+	"deferred",
+	"fixed",
+	"resolved"
+];
+var SEVERITIES$1 = [
+	"blocker",
+	"nit",
+	"question",
+	"followup"
+];
+var text$2 = (value) => typeof value === "string";
+var textOrNull = (value) => value === null || text$2(value);
+var every = (value, check) => Array.isArray(value) && value.every(check);
+function isAuthorDecision(value) {
+	return isObject(value) && [
+		value.at,
+		value.by,
+		value.reason
+	].every((field) => text$2(field) && field.trim().length > 0) && text$2(value.diffHash) && value.diffHash.length > 0;
+}
+/** A record's fields the list reads, checked one by one: a record in another form is refused, never half drawn. */
+function isChangeSummary(value) {
+	if (!isPlainObject(value)) return false;
+	const { change, repo, diffIdentity, checks, review } = value;
+	return text$2(value.workspaceId) && WORKSPACE_ID.test(value.workspaceId) && text$2(value.updatedAt) && isPlainObject(repo) && text$2(repo.fullpath) && isPlainObject(change) && text$2(change.changeId) && CHANGE_ID.test(change.changeId) && textOrNull(change.issueId) && text$2(change.title) && textOrNull(change.bookmark) && text$2(change.commitId) && text$2(change.parentCommitId) && isPlainObject(diffIdentity) && text$2(diffIdentity.diffHash) && isOneOf(SOURCES, value.verdictSource) && (value.authorDecision == null || isAuthorDecision(value.authorDecision)) && (checks === null || isPlainObject(checks) && isOneOf(CHECK_STATES, checks.status) && text$2(checks.diffHash)) && (review === null || isPlainObject(review) && isOneOf(VERDICTS$1, review.verdict) && text$2(review.diffHash)) && every(value.findings, (finding) => isPlainObject(finding) && isOneOf(SEVERITIES$1, finding.severity) && isOneOf(DISPOSITIONS$1, finding.disposition));
+}
+var isCheck = (value) => isPlainObject(value) && text$2(value.kind) && typeof value.ok === "boolean" && typeof value.cached === "boolean" && typeof value.durationMs === "number" && (value.failure === void 0 || text$2(value.failure));
+function isChangeRecord(value) {
+	if (!isPlainObject(value) || value.schemaVersion !== 1 || !isChangeSummary(value)) return false;
+	const { checks, review, diffIdentity, findings, commits } = value;
+	return Array.isArray(commits) && isPlainObject(diffIdentity) && every(diffIdentity.hunks, (hunk) => isPlainObject(hunk) && text$2(hunk.path) && text$2(hunk.hunkEpoch)) && every(findings, (finding) => isPlainObject(finding) && text$2(finding.text) && text$2(finding.fingerprint)) && (checks === null || isPlainObject(checks) && text$2(checks.at) && (checks.tests === void 0 || isOneOf(CHECK_TESTS, checks.tests)) && (checks.reason === void 0 || text$2(checks.reason)) && (checks.reused === void 0 || isPlainObject(checks.reused) && text$2(checks.reused.source) && text$2(checks.reused.checkedAt)) && every(checks.packages, (entry) => isPlainObject(entry) && text$2(entry.name) && every(entry.checks, isCheck))) && (review === null || isPlainObject(review) && text$2(review.at) && text$2(review.body) && isOneOf(["full", "delta"], review.scope) && every(review.deltaHunks, text$2) && isPlainObject(review.reviewer) && text$2(review.reviewer.provider) && textOrNull(review.reviewer.model));
+}
+/** The author's decision on the diff the record is at now, when one is recorded for exactly that diff. */
+function currentAuthorDecision(record) {
+	const decision = record.authorDecision ?? null;
+	return decision?.diffHash === record.diffIdentity.diffHash ? decision : null;
+}
+/**
+* Tools' currentChangeVerdict: the verdict on the diff the record is at now, or null when there is no review or the
+* diff moved since it. An author's decision approves only the diff it names, and never past an open blocker.
+*/
+function currentChangeVerdict(record) {
+	if (!record.review || record.review.diffHash !== record.diffIdentity.diffHash) return null;
+	if (currentAuthorDecision(record) && !record.findings.some((finding) => finding.disposition === "open" && finding.severity === "blocker")) return "approve";
+	return record.review.verdict;
+}
+function verdictStatus(record) {
+	const verdict = currentChangeVerdict(record);
+	if (verdict === "approve") return {
+		label: record.verdictSource === "carried" ? "Approved (carried)" : "Approved",
+		tone: "success"
+	};
+	if (verdict === "changes-requested") return {
+		label: "Changes requested",
+		tone: "danger"
+	};
+	return record.review ? {
+		label: "Stale: diff changed since review",
+		tone: "warning"
+	} : {
+		label: "Not reviewed",
+		tone: "neutral"
+	};
+}
+function checksStatus({ checks, diffIdentity }) {
+	if (!checks) return {
+		label: "Not run",
+		tone: "neutral"
+	};
+	if (checks.diffHash !== diffIdentity.diffHash) return {
+		label: "Stale: diff changed",
+		tone: "warning"
+	};
+	if (checks.status === "passed") return {
+		label: "Passed",
+		tone: "success"
+	};
+	return checks.status === "failed" ? {
+		label: "Failed",
+		tone: "danger"
+	} : {
+		label: "Unavailable",
+		tone: "warning"
+	};
+}
+/** The hunks a delta review looked at again: the record names each one `path:hunkEpoch`. */
+function reviewedAgain({ review, diffIdentity }) {
+	const again = new Set(review?.scope === "delta" ? review.deltaHunks : []);
+	return new Set(diffIdentity.hunks.filter((hunk) => again.has(`${hunk.path}:${hunk.hunkEpoch}`)));
+}
+var openFindings = (record) => record.findings.filter((finding) => finding.disposition === "open").length;
+/** Findings with what is still open first, each group in the record's order. */
+var byDisposition = (findings) => DISPOSITIONS$1.flatMap((state) => findings.filter((finding) => finding.disposition === state));
+/** The Reviews page's route to recorded reviews: `{ workspace, change }`, `{ workspace }` or `{ change }`. */
+function changeRoute(params) {
+	if (!isPlainObject(params)) return null;
+	const { workspace, change } = params;
+	if (change !== void 0 && !(text$2(change) && CHANGE_ID.test(change))) return null;
+	if (workspace === void 0) return change === void 0 ? null : { change };
+	if (!(text$2(workspace) && WORKSPACE_ID.test(workspace))) return null;
+	return change === void 0 ? { workspace } : {
+		workspace,
+		change
+	};
+}
+/**
+* What a person pasted: a hosted change page's address, or `workspace`, `change` or `workspace/change` by id. The
+* change ledger's own links name only the change (Tools change-ledger.ts, workbenchChangeUrl).
+*/
+function pastedChange(value) {
+	const input = value.trim();
+	const parts = ((URL.canParse(input) ? /^\/control-panel\/workbench\/changes\/(.+)$/.exec(new URL(input).pathname)?.[1] : input) ?? "").replace(/\/$/, "").split("/");
+	if (parts.length === 2) return changeRoute({
+		workspace: parts[0],
+		change: parts[1]
+	});
+	return parts.length === 1 ? changeRoute({ workspace: parts[0] }) ?? changeRoute({ change: parts[0] }) : null;
+}
+/** Why records could not be read; each has its own words on the page (change-views.ts). */
+var FAILURES = [
+	"desktop-only",
+	"missing",
+	"outdated",
+	"setup",
+	"identity",
+	"credentials",
+	"forbidden",
+	"unreachable",
+	"unexpected"
+];
+var ChangeReadError = class extends Error {
+	reason;
+	constructor(reason) {
+		super(reason);
+		this.reason = reason;
+	}
+};
+async function ask(host, request, signal) {
+	if (!spawns(host)) throw new ChangeReadError("desktop-only");
+	try {
+		return await providerCall(host, request, signal);
+	} catch (cause) {
+		signal.throwIfAborted();
+		if (cause instanceof HelperMissing) throw new ChangeReadError("missing");
+		if (cause instanceof HelperRefusal && cause.answered) throw new ChangeReadError(FAILURES.find((reason) => reason === cause.code) ?? (cause.code ? "unexpected" : "outdated"));
+		throw new ChangeReadError(cause instanceof HelperRefusal ? "unreachable" : "unexpected");
+	}
+}
+/** One change's record; null when the service says none is recorded. */
+async function readChange(host, viewer, workspace, change, signal) {
+	const answer = await ask(host, {
+		action: "change",
+		workspace,
+		change,
+		viewer
+	}, signal);
+	if (!isPlainObject(answer) || answer.workspace !== workspace || answer.change !== change) throw new ChangeReadError("unexpected");
+	if (answer.record === null) return null;
+	if (!isChangeRecord(answer.record)) throw new ChangeReadError("unexpected");
+	return answer.record;
+}
+async function readChanges(host, viewer, workspace, signal) {
+	const answer = await ask(host, {
+		action: "changes",
+		workspace,
+		viewer
+	}, signal);
+	if (!isPlainObject(answer) || answer.workspace !== workspace || !Array.isArray(answer.changes)) throw new ChangeReadError("unexpected");
+	const changes = answer.changes.filter(isChangeSummary);
+	return {
+		changes,
+		unread: answer.changes.length - changes.length
+	};
+}
+// src/change-styles.ts
+var CHANGE_ROOT = "el-change";
+var T = {
+	text: "var(--text-standard,#0f0f0f)",
+	subtle: "var(--text-subtle,#525252)",
+	line: "var(--border-standard,#e8e8e8)",
+	inset: "var(--surface-inset,#f5f5f6)",
+	s1: "var(--space-1,.25rem)",
+	s1h: "var(--space-1h,.375rem)",
+	s2: "var(--space-2,.5rem)",
+	s3: "var(--space-3,.75rem)",
+	s4: "var(--space-4,1rem)"
+};
+var caption = "font-size:var(--text-caption,.75rem);line-height:var(--text-caption--line-height,1.3333)";
+var mono = "font-family:var(--font-mono,ui-monospace,monospace);font-size:var(--text-mono-sm,.75rem)";
+var R = `.${CHANGE_ROOT}`;
+var CHANGE_CSS = `
+${R}{box-sizing:border-box;height:100%;min-height:0;overflow:auto;container-type:inline-size;color:${T.text};font-size:var(--text-body-sm,.875rem);line-height:var(--text-body-sm--line-height,1.4286)}
+${R} *{box-sizing:border-box}
+${R}-inner{max-width:68rem;margin:0 auto;padding:var(--space-panel-inset,1.5rem);display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-5,1.25rem)}
+:where(${R}) :where(h1,h2,p,ul,dl,dt,dd,pre){margin:0;padding:0}
+:where(${R}) :where(ul){list-style:none}
+${R} h1{font-size:var(--text-heading,1.25rem);line-height:var(--text-heading--line-height,1.4);font-weight:500;overflow-wrap:anywhere;text-wrap:pretty}
+${R} h2{font-size:var(--text-label,1rem);line-height:var(--text-label--line-height,1.5);font-weight:500}
+${R} a{color:inherit;border-radius:${T.s1};text-decoration:none}
+${R} a:hover{text-decoration:underline;text-underline-offset:.2em}
+/* The title only takes focus when the page opens (tabIndex -1), so it draws no ring. */
+${R} h1:focus{outline:none}
+${R} :is(a,button,summary,pre):focus-visible,${R}-input:focus-visible{outline:2px solid var(--border-focus,#0f0f0f);outline-offset:2px}
+${R} code,${R}-mono{${mono}}
+${R}-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:${T.s2};margin-inline:calc(-1*${T.s2})}
+${R}-head{display:grid;gap:${T.s1}}
+${R}-facts{display:flex;flex-wrap:wrap;gap:${T.s1} ${T.s3};min-width:0;color:${T.subtle};${caption};font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+${R}-facts>*{min-width:0}
+${R} ${R}-facts a{text-decoration:underline;text-underline-offset:.2em}
+${R}-subtle{color:${T.subtle}}
+${R}-failed{color:var(--text-danger,#b42318)}
+${R} strong{font-weight:500}
+${R}-section{display:grid;grid-template-columns:minmax(0,1fr);gap:${T.s2}}
+${R}-section-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:${T.s1} ${T.s2};padding-inline:calc(${T.s4} + 1px);color:${T.subtle};font-variant-numeric:tabular-nums}
+${R}-section-head h2{color:${T.text}}
+${R}-group{min-width:0;border:1px solid ${T.line};border-radius:var(--radius-container,1rem);overflow:clip}
+${R}-group>*+*{border-block-start:1px solid ${T.line}}
+${R}-row{display:grid;grid-template-columns:1rem minmax(0,1fr) auto;gap:${T.s1} ${T.s3};align-items:start;padding:${T.s3} ${T.s4};min-width:0}
+${R}-main{min-width:0;display:grid;gap:${T.s1};overflow-wrap:anywhere}
+${R}-title{font-weight:500}
+${R}-end{color:${T.subtle};${caption};font-variant-numeric:tabular-nums;white-space:nowrap}
+${R}-text{max-width:75ch;white-space:pre-wrap}
+${R}-glyph{display:block;width:1rem;height:1rem;margin-top:.125rem;color:${T.subtle}}
+${R}-glyph[data-tone=success]{color:var(--icon-success,#1a7f37)}
+${R}-glyph[data-tone=danger]{color:var(--text-danger,#b42318)}
+${R}-glyph[data-tone=warning]{color:var(--icon-status-progress,#b7791f)}
+${R}-more{padding:${T.s3} ${T.s4}}
+${R}-more>summary{width:fit-content;cursor:pointer;border-radius:${T.s1};color:${T.subtle}}
+${R}-more>summary:hover{color:${T.text}}
+${R}-plain{display:grid;gap:${T.s2};margin-block-start:${T.s3}}
+${R}-plain>li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 ${T.s4};min-width:0;overflow-wrap:anywhere}
+${R}-plain>li>*{min-width:0}
+${R}-pairs>div{display:grid;grid-template-columns:9rem minmax(0,1fr);gap:0 ${T.s4};padding:${T.s2} ${T.s4}}
+${R}-pairs dt{color:${T.subtle}}
+${R}-pairs dd{overflow-wrap:anywhere}
+${R}-body{margin-block-start:${T.s3};max-width:80ch;white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit}
+${R}-notice{display:grid;justify-items:start;gap:${T.s2};padding:${T.s4};border-radius:var(--radius-container,1rem);background:${T.inset};overflow-wrap:anywhere}
+${R}-notice>p{max-width:70ch}
+${R}-form{display:grid;gap:${T.s2};width:100%;max-width:44rem}
+${R}-form>div{display:flex;flex-wrap:wrap;gap:${T.s2}}
+${R}-form>div>div{flex:1 1 16rem;min-width:0}
+${R}-input{width:100%;min-height:2rem;padding:${T.s1} ${T.s3};font:inherit;color:${T.text};background:var(--surface-base,#fff);border:1px solid ${T.line};border-radius:var(--radius-control,1.25rem)}
+${R}-form [role=alert]{color:var(--text-danger,#b42318)}
+${R}-skeleton{height:3.75rem}
+${R}-skeleton::before{content:"";display:block;width:min(60%,22rem);height:.75rem;margin:${T.s4};border-radius:var(--radius-pill,9999px);background:${T.inset};position:relative;top:.5rem}
+@container (max-width:34rem){
+${R}-inner{padding:${T.s4}}
+${R}-row{padding:${T.s3};grid-template-columns:1rem minmax(0,1fr)}
+${R}-end{grid-column:2}
+${R}-more{padding:${T.s3}}
+${R}-section-head{padding-inline:calc(${T.s3} + 1px)}
+${R}-pairs>div{grid-template-columns:minmax(0,1fr);padding:${T.s2} ${T.s3}}
+}
+`;
+// src/change-views.ts
+var DISPOSITION = {
+	open: ["Open", "danger"],
+	question: ["Question", "warning"],
+	deferred: ["Deferred", "neutral"],
+	fixed: ["Fixed", "success"],
+	resolved: ["Resolved", "success"]
+};
+var TESTS = {
+	none: "Lint and typecheck only. Tests run in the combined merge request's CI.",
+	related: "Lint, typecheck and the tests related to the change.",
+	full: "Lint, typecheck and every selected package's tests."
+};
+var FAILURE = {
+	"desktop-only": ["Open this in Buzz desktop", "Recorded reviews are read by a helper on your computer, which Buzz can only run on desktop."],
+	missing: ["The review helper isn't installed", "Recorded reviews are read by the review helper. Install it on this computer, then try again."],
+	outdated: ["The review helper needs an update", "The installed review helper is from before recorded reviews. Install the current one, then try again."],
+	setup: ["The review helper isn't set up", "Its settings on this computer are missing or can't be read. Set the helper up again, then try again."],
+	identity: ["This Buzz account isn't linked", "The review helper on this computer is set up for another Buzz account. Switch accounts or link this one."],
+	credentials: ["Sign in to Vault to read this", "The helper couldn't get access to the review service. Run el-vault login in a terminal, then try again."],
+	forbidden: ["You don't have access", "The review service refused this computer's credentials. Run el-vault login in a terminal, then try again."],
+	unreachable: ["The review service can't be reached", "No record was read, so nothing is known about this review. Check your connection, then try again."],
+	unexpected: ["The answer couldn't be read", "The review service answered in a form this version of Reviews doesn't know, so nothing is shown rather than part of it."]
+};
+var CIRCLE = "M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2Z";
+var GLYPH = {
+	success: `${CIRCLE}M5.5 8.2l1.8 1.8 3.2-3.8`,
+	danger: `${CIRCLE}M6 6l4 4M10 6l-4 4`,
+	warning: `${CIRCLE}M8 4.8V8l2.2 1.4`,
+	neutral: CIRCLE
+};
+var short = (id) => id.slice(0, 12);
+var plural$1 = (count, one) => `${count} ${one}${count === 1 ? "" : "s"}`;
+/** An issue in Linear: a link people click. The plugin never requests this origin, so it is built without a literal one. */
+var issueAddress = (id) => [
+	"https:",
+	"",
+	"linear.app",
+	"verticalint",
+	"issue",
+	encodeURIComponent(id)
+].join("/");
+/** This page's address for a route, which opens it from anywhere in Buzz. */
+function changeAddress(route) {
+	const params = new URLSearchParams({
+		id: "enrichlayer.review",
+		page: "reviews"
+	});
+	if (route.workspace) params.set("route.workspace", route.workspace);
+	if (route.change) params.set("route.change", route.change);
+	return `buzz://plugin?${params}`;
+}
+function createChangeViews(rt) {
+	const { ctx, React, h, ReviewButton } = rt;
+	const { useCallback, useEffect, useRef, useState } = React;
+	const recordCache = /* @__PURE__ */ new Map();
+	const listCache = /* @__PURE__ */ new Map();
+	function useLoaded(cache, key, read) {
+		const [state, setState] = useState(() => ({
+			...cache.get(key),
+			loading: true
+		}));
+		const [round, setRound] = useState(0);
+		useEffect(() => {
+			const controller = new AbortController();
+			setState((previous) => ({
+				...previous,
+				loading: true
+			}));
+			read(controller.signal).then((value) => {
+				if (controller.signal.aborted) return;
+				const next = {
+					value,
+					readAt: Date.now(),
+					loading: false
+				};
+				cache.set(key, next);
+				setState(next);
+			}, (cause) => {
+				if (controller.signal.aborted) return;
+				const failure = cause instanceof ChangeReadError ? cause.reason : "unexpected";
+				setState(({ failure: _, ...previous }) => ({
+					...previous,
+					failure,
+					loading: false
+				}));
+			});
+			return () => controller.abort();
+		}, [key, round]);
+		return {
+			state,
+			refresh: useCallback(() => setRound((value) => value + 1), [])
+		};
+	}
+	const glyph = (tone) => h("svg", {
+		className: `${CHANGE_ROOT}-glyph`,
+		"data-tone": tone,
+		viewBox: "0 0 16 16",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: 1.5,
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": true
+	}, h("path", { d: GLYPH[tone] }));
+	const time = (iso) => h("time", {
+		dateTime: iso,
+		title: iso
+	}, Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString(void 0, {
+		dateStyle: "medium",
+		timeStyle: "short"
+	}));
+	/** Text with its `code` and **strong** drawn as such; every other character as written. */
+	const prose = (value) => value.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((part, index) => index % 2 === 0 ? part : part.startsWith("`") ? h("code", { key: index }, part.slice(1, -1)) : h("strong", { key: index }, part.slice(2, -2)));
+	const button = (label, onClick, props = {}) => h(ReviewButton, {
+		size: "sm",
+		variant: "subtle",
+		onClick,
+		...props
+	}, label);
+	/** A link to a route of this page: a plain click moves there directly, and its address works from anywhere in Buzz. */
+	const pageLink = (route, go, label, id) => h("a", {
+		href: changeAddress(route),
+		"data-change": id,
+		onClick: (event) => {
+			if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+			event.preventDefault();
+			go(route);
+		}
+	}, label);
+	const row = (key, tone, title, body, end) => h("li", {
+		key,
+		className: `${CHANGE_ROOT}-row`
+	}, glyph(tone), h("div", { className: `${CHANGE_ROOT}-main` }, h("p", { className: `${CHANGE_ROOT}-title` }, title), body), end ? h("div", { className: `${CHANGE_ROOT}-end` }, end) : null);
+	const section = (title, note, ...children) => h("section", {
+		className: `${CHANGE_ROOT}-section`,
+		"aria-label": title
+	}, h("div", { className: `${CHANGE_ROOT}-section-head` }, h("h2", null, title), note ? h("span", null, note) : null), ...children);
+	/** A long list or text behind its summary: built only once it is opened. */
+	function More({ summary, content }) {
+		const [open, setOpen] = useState(false);
+		return h("details", {
+			className: `${CHANGE_ROOT}-more`,
+			onToggle: (event) => setOpen(event.currentTarget.open)
+		}, h("summary", null, summary), open ? content() : null);
+	}
+	const reflected = fieldOf(ctx.reflect?.get?.("ui"), "Input");
+	const ui = typeof reflected === "function" ? { Input: reflected } : void 0;
+	/** Buzz's Input, or a plain field on a Buzz without ui. */
+	function TextInput({ label, value, onValue }) {
+		return ui?.Input ? h(ui.Input, {
+			"aria-label": label,
+			value,
+			onValueChange: onValue
+		}) : h("input", {
+			"aria-label": label,
+			value,
+			spellCheck: false,
+			autoComplete: "off",
+			className: `${CHANGE_ROOT}-input`,
+			onChange: (event) => onValue(event.target.value)
+		});
+	}
+	/** Opens a pasted link or ids. `change` is given when only its workspace is missing. */
+	function ChangeLinkForm({ change, go }) {
+		const [value, setValue] = useState("");
+		const [error, setError] = useState("");
+		const label = change ? "Workspace ID, or a link that includes it" : "Change link, or workspace ID/change ID";
+		return h("form", {
+			className: `${CHANGE_ROOT}-form`,
+			onSubmit: (event) => {
+				event.preventDefault();
+				const pasted = pastedChange(value);
+				const route = change && pasted?.workspace && !pasted.change ? changeRoute({
+					workspace: pasted.workspace,
+					change
+				}) : pasted;
+				if (!route || change && !route.workspace) setError(change ? "That has no workspace ID. A workspace ID is 64 letters and digits." : "That isn't a change link or ID.");
+				else go(route);
+			}
+		}, h("span", { "aria-hidden": true }, label), h("div", null, h("div", null, h(TextInput, {
+			label,
+			value,
+			onValue: (next) => {
+				setValue(next);
+				setError("");
+			}
+		})), h(ReviewButton, {
+			type: "submit",
+			size: "sm",
+			variant: "subtle",
+			disabled: !value.trim()
+		}, "Open")), error ? h("p", { role: "alert" }, error) : null);
+	}
+	const notice = (title, text, ...actions) => h("div", {
+		className: `${CHANGE_ROOT}-notice`,
+		role: "status"
+	}, h("p", { className: `${CHANGE_ROOT}-title` }, title), h("p", { className: `${CHANGE_ROOT}-subtle` }, text), ...actions);
+	const failureNotice = ({ failure, value, readAt }, retry) => {
+		if (!failure) return null;
+		const [title, text] = FAILURE[failure];
+		return value === void 0 ? notice(title, text, failure === "desktop-only" ? null : button("Try again", retry)) : notice(`Not refreshed: ${title.charAt(0).toLowerCase()}${title.slice(1)}`, h(React.Fragment, null, "This is the record as read at ", time(new Date(readAt ?? 0).toISOString()), ". It may have changed since."), button("Try again", retry));
+	};
+	const skeleton = (label) => h("div", {
+		role: "status",
+		"aria-label": label,
+		className: `${CHANGE_ROOT}-group`
+	}, [
+		"a",
+		"b",
+		"c",
+		"d"
+	].map((key) => h("div", {
+		key,
+		className: `${CHANGE_ROOT}-skeleton`
+	})));
+	/** The page around both views: the way back, Refresh, and the title focus lands on when it opens. */
+	function Frame({ back, refresh, title, facts, children, focusTitle = true }) {
+		const heading = useRef(null);
+		useEffect(() => {
+			if (focusTitle) heading.current?.focus({ preventScroll: true });
+		}, []);
+		return h("div", { className: CHANGE_ROOT }, h("div", { className: `${CHANGE_ROOT}-inner` }, h("div", { className: `${CHANGE_ROOT}-top` }, button(`‹ ${back.label}`, back.go, { variant: "ghost" }), refresh ? button(refresh.loading ? "Refreshing…" : "Refresh", refresh.run, {
+			variant: "ghost",
+			disabled: refresh.loading
+		}) : null), h("header", { className: `${CHANGE_ROOT}-head` }, h("h1", {
+			ref: heading,
+			tabIndex: -1
+		}, title), facts), children));
+	}
+	const repository = (record) => record.repo.fullpath;
+	const issue = (id) => id ? h("a", {
+		href: issueAddress(id),
+		target: "_blank",
+		rel: "noreferrer"
+	}, id) : h("span", null, "No issue");
+	const changeTitle = (record) => record.change.title || "(no description)";
+	/** Which diff the verdict covers, in a sentence: the part of a stale or carried verdict its label cannot say. */
+	function verdictText(record) {
+		const { review, diffIdentity, verdictSource } = record;
+		if (!review) return "No review is recorded for this change.";
+		const [reviewed, current] = [h("code", { title: review.diffHash }, short(review.diffHash)), h("code", { title: diffIdentity.diffHash }, short(diffIdentity.diffHash))];
+		if (currentChangeVerdict(record) === null) return h(React.Fragment, null, `The last review ${review.verdict === "approve" ? "approved" : "asked for changes to"} an older diff, `, reviewed, ". It does not cover the current diff, ", current, ".");
+		return h(React.Fragment, null, "Covers the current diff, ", current, verdictSource === "carried" ? ". The verdict was carried forward because the diff is identical." : ".");
+	}
+	function decisionRow(record) {
+		const { authorDecision: decision } = record;
+		if (!decision) return null;
+		const applies = currentAuthorDecision(record) !== null;
+		const text = !applies ? "This decision is for an older diff and does not cover the current one." : currentChangeVerdict(record) === "approve" ? "This decision approves the current diff over the review." : "An open blocker keeps the review's verdict.";
+		return row("decision", applies ? "neutral" : "warning", `Author decision by ${decision.by}`, h(React.Fragment, null, h("p", { className: `${CHANGE_ROOT}-text` }, decision.reason), h("p", { className: `${CHANGE_ROOT}-subtle` }, text)), time(decision.at));
+	}
+	const packageRow = (entry) => row(entry.name, entry.checks.every((check) => check.ok) ? "success" : "danger", entry.name, entry.checks.map((check, index) => h("div", { key: index }, h("p", { className: `${CHANGE_ROOT}-subtle` }, `${check.kind}: ${check.ok ? "passed" : "failed"}, ${check.cached ? "cached" : "ran"}, ${Math.round(check.durationMs)} ms`), check.failure ? h("p", { className: `${CHANGE_ROOT}-text ${CHANGE_ROOT}-mono` }, check.failure) : null)));
+	function checksSection(record) {
+		const { checks } = record;
+		if (!checks) return section("Checks", null, h("div", { className: `${CHANGE_ROOT}-group` }, h("p", { className: `${CHANGE_ROOT}-more ${CHANGE_ROOT}-subtle` }, "No checks are recorded for this change.")));
+		const failed = checks.packages.filter((entry) => entry.checks.some((check) => !check.ok));
+		const others = checks.packages.filter((entry) => !failed.includes(entry));
+		const unchecked = others.filter((entry) => !entry.checks.length).length;
+		const { label, tone } = checksStatus(record);
+		return section("Checks", checks.packages.length ? `${plural$1(checks.packages.length, "package")}` : null, h("ul", { className: `${CHANGE_ROOT}-group` }, row("state", tone, label, h(React.Fragment, null, h("p", null, "Ran on diff ", h("code", { title: checks.diffHash }, short(checks.diffHash)), "."), checks.tests ? h("p", { className: `${CHANGE_ROOT}-subtle` }, TESTS[checks.tests]) : null, checks.reason ? h("p", { className: `${CHANGE_ROOT}-text` }, checks.reason) : null, checks.reused ? h("p", { className: `${CHANGE_ROOT}-subtle` }, `Reused from ${checks.reused.source}, checked `, time(checks.reused.checkedAt), ".") : null), time(checks.at)), failed.map(packageRow), others.length ? h("li", { key: "others" }, h(More, {
+			summary: `${plural$1(others.length - unchecked, "package")} passed${unchecked ? `, ${unchecked} without checks` : ""}`,
+			content: () => h("ul", { className: `${CHANGE_ROOT}-plain` }, others.map((entry) => h("li", { key: entry.name }, h("span", null, entry.name), h("span", { className: `${CHANGE_ROOT}-subtle` }, entry.checks.map((check) => `${check.kind} ${check.cached ? "cached" : "ran"}, ${Math.round(check.durationMs)} ms`).join(" · ") || "No checks recorded"))))
+		})) : null));
+	}
+	function diffSection(record) {
+		const { change, diffIdentity: { diffHash, hunks }, commits } = record;
+		const again = reviewedAgain(record);
+		const pairs = [
+			["Diff identity", h("code", null, diffHash)],
+			["Commit", h("code", null, change.commitId)],
+			["Parent", h("code", null, change.parentCommitId)],
+			["Commits seen", commits.length],
+			["Change", h("code", null, change.changeId)],
+			["Bookmark", change.bookmark ?? "None"],
+			["Workspace", h("code", null, record.workspaceId)]
+		];
+		return section("Diff", `${plural$1(hunks.length, "hunk")} in ${plural$1(new Set(hunks.map((hunk) => hunk.path)).size, "file")}`, h("div", { className: `${CHANGE_ROOT}-group` }, h("dl", {
+			className: `${CHANGE_ROOT}-group ${CHANGE_ROOT}-pairs`,
+			style: {
+				border: 0,
+				borderRadius: 0
+			}
+		}, pairs.map(([name, value]) => h("div", { key: name }, h("dt", null, name), h("dd", null, value)))), hunks.length ? h(More, {
+			summary: again.size ? `Hunks, ${again.size} changed since the previous review` : "Hunks",
+			content: () => h("ul", { className: `${CHANGE_ROOT}-plain` }, hunks.map((hunk, index) => h("li", { key: index }, h("span", null, hunk.path), h("span", { className: `${CHANGE_ROOT}-subtle` }, again.has(hunk) ? "Changed since last review " : null, h("code", { title: hunk.hunkEpoch }, hunk.hunkEpoch.slice(0, 16))))))
+		}) : null));
+	}
+	function recordBody(record) {
+		const { review, findings } = record;
+		const { label, tone } = verdictStatus(record);
+		const reviewer = review && [review.reviewer.provider, review.reviewer.model].filter(Boolean).join(" · ");
+		return h(React.Fragment, null, section("Verdict", null, h("ul", { className: `${CHANGE_ROOT}-group` }, row("verdict", tone, label, h(React.Fragment, null, h("p", null, verdictText(record)), review ? h("p", { className: `${CHANGE_ROOT}-subtle` }, `Reviewed by ${reviewer}. Scope: ${review.scope === "delta" ? "amended hunks only" : "the full diff"}.`) : null), review ? time(review.at) : null), decisionRow(record), review?.body ? h("li", { key: "body" }, h(More, {
+			summary: "Full review",
+			content: () => h("pre", {
+				className: `${CHANGE_ROOT}-body`,
+				tabIndex: 0
+			}, review.body)
+		})) : null)), section("Findings", findings.length ? `${openFindings(record)} open of ${findings.length}` : null, h("ul", { className: `${CHANGE_ROOT}-group` }, findings.length ? byDisposition(findings).map((finding, index) => {
+			const [state, stateTone] = DISPOSITION[finding.disposition];
+			return row(`${finding.fingerprint}-${index}`, stateTone, state.toLowerCase() === finding.severity ? state : `${state} · ${finding.severity}`, h("p", { className: `${CHANGE_ROOT}-text` }, prose(finding.text)), h("code", { title: finding.fingerprint }, short(finding.fingerprint)));
+		}) : h("li", { className: `${CHANGE_ROOT}-more ${CHANGE_ROOT}-subtle` }, review ? "The review recorded no findings." : "No review is recorded, so there are no findings."))), checksSection(record), diffSection(record));
+	}
+	function ChangePage({ workspace, change, viewer, go }) {
+		const { state, refresh } = useLoaded(recordCache, JSON.stringify([
+			viewer,
+			workspace,
+			change
+		]), (signal) => readChange(ctx.host, viewer, workspace, change, signal));
+		const record = state.value;
+		return h(Frame, {
+			back: {
+				label: "Changes in this workspace",
+				go: () => go({ workspace })
+			},
+			refresh: {
+				run: refresh,
+				loading: state.loading
+			},
+			title: record ? changeTitle(record) : `Change ${short(change)}`,
+			facts: record ? h("p", { className: `${CHANGE_ROOT}-facts` }, issue(record.change.issueId), h("code", { title: change }, short(change)), h("span", null, repository(record)), h("span", null, "Updated ", time(record.updatedAt))) : null
+		}, failureNotice(state, refresh), record ? recordBody(record) : record === null ? notice("No review is recorded for this change", h(React.Fragment, null, "The review service has no record of change ", h("code", null, change), " in this workspace. A record appears once el-git factory change review runs on it.")) : state.failure ? null : skeleton("Loading the review record"));
+	}
+	function ChangesPage({ workspace, viewer, go, from }) {
+		const { state, refresh } = useLoaded(listCache, JSON.stringify([viewer, workspace]), (signal) => readChanges(ctx.host, viewer, workspace, signal));
+		const list = useRef(null);
+		const [returning] = useState(from !== void 0 && state.value !== void 0);
+		useEffect(() => {
+			if (returning) list.current?.querySelector(`[data-change="${from ?? ""}"]`)?.focus();
+		}, []);
+		const changes = state.value && [...state.value.changes].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+		return h(Frame, {
+			back: {
+				label: "Reviews",
+				go: () => go(null)
+			},
+			refresh: {
+				run: refresh,
+				loading: state.loading
+			},
+			title: "Change reviews",
+			focusTitle: !returning,
+			facts: h("p", { className: `${CHANGE_ROOT}-facts` }, h("span", null, "Workspace ", h("code", { title: workspace }, workspace.slice(0, 16))), changes?.[0] ? h("span", null, repository(changes[0])) : null, changes ? h("span", null, plural$1(changes.length, "change")) : null)
+		}, failureNotice(state, refresh), state.value?.unread ? notice(`${plural$1(state.value.unread, "record")} not shown`, "Written in a form this version of Reviews can't read.") : null, changes?.length ? h("ul", {
+			className: `${CHANGE_ROOT}-group`,
+			ref: list
+		}, changes.map((record) => {
+			const { changeId } = record.change;
+			const verdict = verdictStatus(record);
+			return row(changeId, verdict.tone, pageLink({
+				workspace,
+				change: changeId
+			}, go, changeTitle(record), changeId), h("p", { className: `${CHANGE_ROOT}-facts` }, h("span", null, verdict.label), h("span", { className: checksStatus(record).tone === "danger" ? `${CHANGE_ROOT}-failed` : void 0 }, `Checks: ${checksStatus(record).label.toLowerCase()}`), h("span", null, record.findings.length ? `${openFindings(record)} open of ${plural$1(record.findings.length, "finding")}` : "No findings"), issue(record.change.issueId), h("code", { title: changeId }, short(changeId))), time(record.updatedAt));
+		})) : changes && !state.value?.unread ? notice("No change has been reviewed in this workspace yet", "A change appears here once el-git factory change review runs on it.") : changes || state.failure ? null : skeleton("Loading the workspace's changes"));
+	}
+	/** The recorded reviews' part of the Reviews page: `route` says which view; `from` is the change just left. */
+	function ChangeReviews({ route, viewer, go, from }) {
+		const { workspace, change } = route;
+		if (workspace === void 0) return h(Frame, {
+			key: change,
+			back: {
+				label: "Reviews",
+				go: () => go(null)
+			},
+			title: `Change ${short(route.change)}`
+		}, notice("This link doesn't say which workspace the change is in", h(React.Fragment, null, "Reviews are recorded per workspace, and change ", h("code", null, route.change), " can't be looked up on its own. Add the workspace to open its record.")), h(ChangeLinkForm, {
+			change: route.change,
+			go
+		}));
+		return change ? h(ChangePage, {
+			key: workspace + change,
+			workspace,
+			change,
+			viewer,
+			go
+		}) : h(ChangesPage, {
+			key: workspace,
+			workspace,
+			viewer,
+			go,
+			from
+		});
+	}
+	return {
+		ChangeReviews,
+		ChangeLinkForm
 	};
 }
 // src/diff.ts
@@ -4183,11 +4867,6 @@ function createChannelTools(rt, { OpenThreadButton }) {
 		ChannelLinks
 	};
 }
-// src/standard/errors.ts
-/** An error's message as a page shows it: an Error's message, and any other thrown value as String(value). */
-function errorText(error) {
-	return error instanceof Error ? error.message : String(error);
-}
 // src/gitlab.ts
 var API = "https://gitlab.com/api/v4/";
 /** The most pages of 100 one list is read in, as the helper reads them (its `pages`). */
@@ -6521,19 +7200,33 @@ function registerRepositoryPanel(rt) {
 	});
 }
 // src/page.ts
-function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, DevelopmentKeysNotice, useArtifactEvents, useServiceKeys, GitLabSection }) {
+function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, DevelopmentKeysNotice, useArtifactEvents, useServiceKeys, GitLabSection, ChangeReviews, ChangeLinkForm }) {
 	const { ctx, React, h, ChoiceList, useReviewStyles, useConnection, pageSection } = rt;
 	const { useEffect, useRef, useState, useSyncExternalStore } = React;
 	function ReviewPage({ navigation }) {
 		const params = navigation?.target?.route?.params;
 		const route = reviewRoute(params);
 		const connect = isConnectRoute(params);
+		const [moved, setMoved] = useState(null);
+		const target = navigation?.target;
+		useEffect(() => setMoved(null), [target]);
+		const change = moved ? moved.to : changeRoute(params);
+		const go = (to) => setMoved({
+			to,
+			from: change?.change
+		});
 		useReviewStyles();
 		const { connection, session } = useConnection();
 		if (!session) return pageSection(h("h1", { "data-el-page-title": "" }, "Reviews"), h("p", {
 			role: "status",
 			className: "el-review-status"
 		}, "Connect to a community to load reviews."), h(GitLabSection, { focus: connect }));
+		if (change) return h(ChangeReviews, {
+			route: change,
+			viewer: session.viewer,
+			go,
+			from: moved?.from
+		});
 		const scope = connection.scope ?? session.scope;
 		const storageKey = scope && session.viewer ? "enrichlayer.review.navigation.v1." + JSON.stringify([scope, session.viewer]) : null;
 		return h(ReviewBrowser, {
@@ -6547,7 +7240,8 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 			scope,
 			storageKey,
 			route,
-			connect
+			connect,
+			openChange: go
 		});
 	}
 	function ReviewQueue({ reviews, viewer, statusEvents, servicePubkeys, openRoot }) {
@@ -6580,7 +7274,7 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 			margin: 0
 		} }, servicePubkeys.size ? "No CI run has been reported for these heads." : "CI reporting is not configured."));
 	}
-	function ReviewBrowser({ session, scope, storageKey, route, connect }) {
+	function ReviewBrowser({ session, scope, storageKey, route, connect, openChange }) {
 		const channels = useSyncExternalStore(session.channels.subscribeList, session.channels.list, session.channels.list);
 		const [initial] = useState(() => {
 			if (route) return route;
@@ -6881,7 +7575,7 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 			"data-el-button": "outline",
 			style: styles.button,
 			disabled: opening || !channel || !eventId.trim()
-		}, opening ? "Opening…" : "Open review")))), openError ? h("p", { role: "alert" }, openError) : null, !channel && channelId && listReady ? h("div", null, h("p", {
+		}, opening ? "Opening…" : "Open review"))), h("details", { className: "el-review-open-form-wrap" }, h("summary", null, "Open a change record"), h(ChangeLinkForm, { go: openChange }))), openError ? h("p", { role: "alert" }, openError) : null, !channel && channelId && listReady ? h("div", null, h("p", {
 			role: "status",
 			className: "el-review-status"
 		}, checked?.failed ? "Could not check access to the selected channel." : "Waiting for the selected channel to become available."), checked && canResolve ? h("button", {
@@ -8136,7 +8830,7 @@ function createReviewRuntime(ctx) {
 		useEffect(() => {
 			if (!stylesheet) {
 				stylesheet = document.createElement("style");
-				stylesheet.textContent = REVIEW_CSS + visualReviewStyles + buzz_components_default + PAGE_RULES_CSS;
+				stylesheet.textContent = REVIEW_CSS + visualReviewStyles + buzz_components_default + PAGE_RULES_CSS + CHANGE_CSS;
 			}
 			const style = stylesheet;
 			if (mountedSurfaces++ === 0) document.head.appendChild(style);
@@ -9014,7 +9708,8 @@ function apply(ctx) {
 		ChannelLinks,
 		...decisions,
 		...relayHooks,
-		...gitlabViews
+		...gitlabViews,
+		...createChangeViews(rt)
 	});
 	const { ProviderReview } = createProviderReview(rt, diffView, gitlabViews);
 	const { ThreadPanel, ProviderPanel, ReviewDecisionFeed } = createPanels(rt, {
@@ -9085,7 +9780,7 @@ function apply(ctx) {
 		primary: true,
 		route: {
 			version: 1,
-			validate: (params) => reviewRoute(params) !== null || isConnectRoute(params)
+			validate: (params) => reviewRoute(params) !== null || isConnectRoute(params) || changeRoute(params) !== null
 		},
 		component: ReviewPage
 	});
@@ -9123,4 +9818,4 @@ var inject = [
 	"navigation",
 	"conversation"
 ];
-export { CHANGE_STATUS_TYPE, GITLAB_ACCESS_STORAGE, GITLAB_TOKEN_STORAGE, REVIEW_OPEN_LABEL, REVIEW_PROTOCOL, SERVICE_CONFIG_STORAGE, SERVICE_CONFIG_TYPE, SERVICE_KEYS, SERVICE_KEY_CHANNEL, SERVICE_ROOT_KEYS, apply, bundleVerdict, bundleVerdictInput, canResolveThread, cardAction, checkProviderTarget, computeDiffIdentity, diffHunkEpochs, discoverReviewPage, discoverReviews, forgeLink, gitlabReasonText, glabTransport, hasOpaqueBinaryChange, inject, loadLocalDiff, loadReviewDiff, markFileViewed, mergeRequestInput, messageLinks, parseBundle, parseChangeStatus, parseDiff, parseReviewOpen, readConfirmedReviews, readGitLabReview, readReviewById, readReviewDecisionFeed, readerKind, resolveReviewThread, reviewActors, reviewEventInput, reviewFindings, reviewModel, reviewOpenCommand, reviewOpenInput, reviewOpenSatisfied, reviewRequestInput, reviewRoute, reviewThreadInput, reviewsInThread, searchDiff, serviceKeyConfig, serviceKeyOverride, sha256, splitDiffRows, statusForReview, teamServiceTrust, tokenTransport, verifyReviewConversation, viewedFiles };
+export { CHANGE_STATUS_TYPE, GITLAB_ACCESS_STORAGE, GITLAB_TOKEN_STORAGE, REVIEW_OPEN_LABEL, REVIEW_PROTOCOL, SERVICE_CONFIG_STORAGE, SERVICE_CONFIG_TYPE, SERVICE_KEYS, SERVICE_KEY_CHANNEL, SERVICE_ROOT_KEYS, apply, bundleVerdict, bundleVerdictInput, canResolveThread, cardAction, changeRoute, checkProviderTarget, computeDiffIdentity, currentChangeVerdict, diffHunkEpochs, discoverReviewPage, discoverReviews, forgeLink, gitlabReasonText, glabTransport, hasOpaqueBinaryChange, inject, isChangeRecord, isChangeSummary, loadLocalDiff, loadReviewDiff, markFileViewed, mergeRequestInput, messageLinks, parseBundle, parseChangeStatus, parseDiff, parseReviewOpen, pastedChange, readConfirmedReviews, readGitLabReview, readReviewById, readReviewDecisionFeed, readerKind, resolveReviewThread, reviewActors, reviewEventInput, reviewFindings, reviewModel, reviewOpenCommand, reviewOpenInput, reviewOpenSatisfied, reviewRequestInput, reviewRoute, reviewThreadInput, reviewsInThread, searchDiff, serviceKeyConfig, serviceKeyOverride, sha256, splitDiffRows, statusForReview, teamServiceTrust, tokenTransport, verifyReviewConversation, viewedFiles };

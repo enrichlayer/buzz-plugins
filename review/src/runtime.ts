@@ -6,6 +6,7 @@ import type { PluginButtonProps } from "./standard/host";
 import { createChoiceList } from "./standard/choice-list";
 import { fieldOf } from "./standard/json";
 import { errorText } from "./standard/errors";
+import { CHANGE_CSS } from "./change-styles";
 import { createGitLabAccess } from "./gitlab-access";
 import { createHostControls } from "./host-controls";
 import { BUZZ_COMPONENT_CSS, PAGE_RULES_CSS, REVIEW_CSS, styles } from "./styles";
@@ -41,7 +42,7 @@ export function createReviewRuntime(ctx: Context) {
     useEffect(() => {
       if (!stylesheet) {
         stylesheet = document.createElement("style");
-        stylesheet.textContent = REVIEW_CSS + VisualReview.visualReviewStyles + BUZZ_COMPONENT_CSS + PAGE_RULES_CSS;
+        stylesheet.textContent = REVIEW_CSS + VisualReview.visualReviewStyles + BUZZ_COMPONENT_CSS + PAGE_RULES_CSS + CHANGE_CSS;
       }
       const style = stylesheet;
       if (mountedSurfaces++ === 0) document.head.appendChild(style);

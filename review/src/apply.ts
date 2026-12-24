@@ -2,6 +2,8 @@
 // surfaces share (runtime.ts), builds each surface's components from it, and registers them with Buzz.
 import type { Context } from "@buzz/author";
 import { pipelineLink } from "./card-summary";
+import { changeRoute } from "./change-record";
+import { createChangeViews } from "./change-views";
 import { createChannelTools } from "./channel-tools";
 import { REVIEW_PANEL_ROUTE } from "./constants";
 import { createConversationViews, messageFeedback } from "./conversation";
@@ -36,7 +38,7 @@ export function apply(ctx: Context) {
   const { Workspace } = createWorkspace(rt, diffView, decisions);
   const { OpenThreadButton, ReviewThreadEntry } = createThreadViews(rt, { Workspace });
   const { ReviewOpenForm, ChannelLinks } = createChannelTools(rt, { OpenThreadButton });
-  const { ReviewPage } = createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, ...decisions, ...relayHooks, ...gitlabViews });
+  const { ReviewPage } = createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, ...decisions, ...relayHooks, ...gitlabViews, ...createChangeViews(rt) });
   const { ProviderReview } = createProviderReview(rt, diffView, gitlabViews);
   const { ThreadPanel, ProviderPanel, ReviewDecisionFeed } = createPanels(rt, { Workspace, ProviderReview, ...relayHooks });
   const { ReviewMessageActivity, ReviewComposerCard, ReviewPreview } = createConversationViews(rt, { OpenThreadButton, ...relayHooks, ...gitlabViews });
@@ -70,7 +72,7 @@ export function apply(ctx: Context) {
     title: "Reviews",
     icon: PAGE_ICON,
     primary: true,
-    route: { version: 1, validate: (params) => reviewRoute(params) !== null || isConnectRoute(params) },
+    route: { version: 1, validate: (params) => reviewRoute(params) !== null || isConnectRoute(params) || changeRoute(params) !== null },
     component: ReviewPage,
   });
 }

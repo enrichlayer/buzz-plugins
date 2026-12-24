@@ -30,6 +30,7 @@ export { apply } from "./apply";
 export { bundleVerdict, bundleVerdictInput, parseBundle } from "./bundles";
 export { REVIEW_PROTOCOL } from "./constants";
 export { computeDiffIdentity, diffHunkEpochs, hasOpaqueBinaryChange, parseDiff, searchDiff, sha256, splitDiffRows } from "./diff";
+export { changeRoute, currentChangeVerdict, isChangeRecord, isChangeSummary, pastedChange } from "./change-record";
 export { loadLocalDiff } from "./diff-source";
 export {
   discoverReviewPage, discoverReviews, readConfirmedReviews, readReviewById, readReviewDecisionFeed, resolveReviewThread,
