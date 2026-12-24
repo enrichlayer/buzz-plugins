@@ -590,8 +590,9 @@ function createChangeView(rt) {
 			words: "Not reached",
 			mark: idle
 		});
-		const approved = change.approvedAt !== null || events.some((event) => event.kind === "reviewed" && event.verdict === "approve");
-		const inBatch = change.batchId !== null || events.some((event) => event.kind === "batched" || event.kind === "merged" && event.batchId !== null);
+		const latest = (...kinds) => events.reduce((last, event) => kinds.includes(event.kind) && (!last || event.sequence > last.sequence) ? event : last, null);
+		const approved = change.approvedAt !== null || latest("created", "amended", "reviewed")?.verdict === "approve";
+		const inBatch = change.batchId !== null || Boolean(merged?.batchId) || latest("batched", "ejected")?.kind === "batched";
 		const by = change.reviewer ? /* @__PURE__ */ React.createElement(Reviewer, { raw: change.reviewer }) : void 0;
 		return [
 			state === "working" && !landed ? {
@@ -1007,10 +1008,9 @@ function createChangesView(rt) {
 		const loadMore = () => {
 			if (!shown?.nextBefore || loadingMore) return;
 			from.current = shown.changes.length;
-			if (wantsMore) {
-				setError(null);
-				setAttempt((n) => n + 1);
-			} else setWant({
+			setError(null);
+			if (wantsMore) setAttempt((n) => n + 1);
+			else setWant({
 				key,
 				pages: shown.pages + 1
 			});
@@ -1315,13 +1315,13 @@ function statusOf({ queue, sources }, now) {
 	const paused = sources.queueControl.status === "ok" ? queue.paused : null;
 	const landers = sources.lander.status === "ok" ? queue.landers : [];
 	const running = landers.some((lander) => lander.state === "running"), failed = landers.some((lander) => lander.state === "failed");
+	const beats = landers.flatMap((lander) => lander.state === "running" && lander.heartbeatAt ? [lander.heartbeatAt] : []).sort((a, b) => Date.parse(b) - Date.parse(a));
+	const heard = beats[0] ? `last heard from ${ago(beats[0], now)}` : "with no heartbeat recorded";
 	if (paused) return {
-		text: running ? "Landing is paused, and a turn that had started is still running" : "Landing is paused",
+		text: running ? `Landing is paused, and a turn that had started is still running, ${heard}` : "Landing is paused",
 		glyph: "pause",
 		tone: "neutral"
 	};
-	const beats = landers.flatMap((lander) => lander.state === "running" && lander.heartbeatAt ? [lander.heartbeatAt] : []).sort((a, b) => Date.parse(b) - Date.parse(a));
-	const heard = beats[0] ? `last heard from ${ago(beats[0], now)}` : "with no heartbeat recorded";
 	const unsure = paused === null;
 	if (!landers.length) return {
 		text: unsure ? "Whether landing is working is unknown" : "Landing isn't paused, but whether it is running is unknown",
@@ -1329,7 +1329,7 @@ function statusOf({ queue, sources }, now) {
 		tone: "neutral"
 	};
 	const [text, glyph, tone] = running && failed ? [
-		"Landing is running, but one lander failed",
+		`Landing is running, ${heard}, but one lander failed`,
 		"cross",
 		"danger"
 	] : failed ? [

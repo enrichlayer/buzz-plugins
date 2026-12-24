@@ -4,7 +4,7 @@ import test, { afterEach } from "node:test";
 import type { Context } from "@buzz/author";
 import { JSDOM } from "jsdom";
 import type { ComponentType } from "react";
-import type { ChangeDetail, ChangeRow, DeliverySummary, Lander } from "../src/contract.ts";
+import type { ChangeDetail, ChangeRow, DeliverySummary, JourneyEvent, Lander } from "../src/contract.ts";
 import plugin from "./plugin.ts";
 
 const dom = new JSDOM("<!doctype html><body></body>", { url: "https://buzz.example/app", pretendToBeVisual: true });
@@ -64,15 +64,19 @@ test("paging stays complete and current when changes move between reads", async 
 
 test("a landed change claims an approval and a batch only from their records", async () => {
   const landed = row(1, { state: "landed", approvedAt: null, mergedAt: AT, mergeSha: "b".repeat(40) });
-  const detail = (change: ChangeRow): ChangeDetail => ({ version: 1, repo: "r", change, events: [], siblings: [], deploy: null });
-  const stages = async (change: ChangeRow) => {
-    const page = await open({ change: change.changeId }, (request) => request.op === "summary" ? summary("a") : detail(change));
+  const event = (sequence: number, kind: JourneyEvent["kind"], verdict: string | null = null): JourneyEvent => ({ sequence, at: AT, kind, verdict, actor: "a", headSha: null, reviewer: null, batchId: kind === "batched" || kind === "ejected" ? "b1" : null, mergeSha: null, reason: null, url: null });
+  const detail = (change: ChangeRow, events: JourneyEvent[]): ChangeDetail => ({ version: 1, repo: "r", change, events, siblings: [], deploy: null });
+  const stages = async (change: ChangeRow, events: JourneyEvent[] = []) => {
+    const page = await open({ change: change.changeId }, (request) => request.op === "summary" ? summary("a") : detail(change, events));
     const text = [...page.container.querySelectorAll("ol[aria-label=Stages] li")].map((each) => each.textContent).join(" | ");
     await cleanup?.();
     cleanup = undefined;
     return text;
   };
   assert.match(await stages(landed), /No approval recorded.*No batch recorded.*On main.*No deploy recorded/);
+  const undone = [event(1, "created"), event(2, "reviewed", "approve"), event(3, "batched"), event(4, "ejected"), event(5, "amended"), event(6, "reviewed", "request_changes"), event(7, "merged")];
+  assert.match(await stages(landed, undone), /No approval recorded.*No batch recorded/, "what was undone proves nothing");
+  assert.match(await stages(landed, [event(1, "created"), event(2, "reviewed", "approve"), event(3, "restacked"), event(4, "batched"), event(5, "merged")]), /ReviewedApproved.*BatchedDone/);
   assert.match(await stages({ ...landed, approvedAt: AT, batchId: "b1" }), /ReviewedApproved.*BatchedDone.*On main/);
 });
 
@@ -81,6 +85,15 @@ test("the queue says how old a running lander's word is, and why the last turn r
   const page = await open({ view: "queue" }, () => summary("a", { landers: [lander({ state: "running", heartbeatAt: beat, detail: "refused: main is red" })] }));
   assert.match(page.text(), /Landing is running, last heard from 6h ago/);
   assert.match(page.text(), /Last finished turn: refused: main is red/);
+});
+
+test("every headline about a running turn carries its age", async () => {
+  const running = lander({ state: "running", heartbeatAt: new Date(Date.now() - 6 * 3_600_000).toISOString() });
+  let page = await open({ view: "queue" }, () => summary("a", { paused: true, landers: [running] }));
+  assert.match(page.text(), /Landing is paused, and a turn that had started is still running, last heard from 6h ago/);
+  await cleanup?.();
+  page = await open({ view: "queue" }, () => summary("a", { landers: [running, lander({ id: "second", state: "failed" })] }));
+  assert.match(page.text(), /Landing is running, last heard from 6h ago, but one lander failed/);
 });
 
 test("the queue's link to every waiting change opens them, whatever filter was used before", async () => {

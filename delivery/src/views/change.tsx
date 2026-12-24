@@ -96,8 +96,10 @@ export function createChangeView(rt: Runtime): ComponentType<ChangeViewProps> {
     const done = ["check", "success"] as const, idle = ["ring", "neutral"] as const, now = ["half", "progress"] as const, returned = ["return", "danger"] as const;
     const none = (name: string): Stage => ({ name, status: "waiting", words: "Not reached", mark: idle });
     // Landing proves neither an approval nor a batch: each is claimed only from its own record.
-    const approved = change.approvedAt !== null || events.some((event) => event.kind === "reviewed" && event.verdict === "approve");
-    const inBatch = change.batchId !== null || events.some((event) => event.kind === "batched" || event.kind === "merged" && event.batchId !== null);
+    // Later events undo earlier ones: a new diff or verdict replaces an approval (a restack keeps the diff), a return ends a batch.
+    const latest = (...kinds: JourneyEvent["kind"][]) => events.reduce<JourneyEvent | null>((last, event) => kinds.includes(event.kind) && (!last || event.sequence > last.sequence) ? event : last, null);
+    const approved = change.approvedAt !== null || latest("created", "amended", "reviewed")?.verdict === "approve";
+    const inBatch = change.batchId !== null || Boolean(merged?.batchId) || latest("batched", "ejected")?.kind === "batched";
     const by = change.reviewer ? <Reviewer raw={change.reviewer} /> : undefined;
     const written: Stage = state === "working" && !landed ? { name: "Written", status: "current", words: "In progress", mark: now, at: change.createdAt } : { name: "Written", status: "done", words: "Done", mark: done, at: change.createdAt };
     const reviewed: Stage = landed && !approved ? { name: "Reviewed", status: "unknown", words: "No approval recorded", mark: idle, note: by }

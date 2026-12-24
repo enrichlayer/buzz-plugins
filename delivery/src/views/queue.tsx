@@ -29,13 +29,13 @@ function statusOf({ queue, sources }: DeliverySummary, now: number): Status {
   const paused = sources.queueControl.status === "ok" ? queue.paused : null;
   const landers = sources.lander.status === "ok" ? queue.landers : [];
   const running = landers.some((lander) => lander.state === "running"), failed = landers.some((lander) => lander.state === "failed");
-  if (paused) return { text: running ? "Landing is paused, and a turn that had started is still running" : "Landing is paused", glyph: "pause", tone: "neutral" };
   // A turn can die without saying so: the sentence carries how long ago it was last heard from.
   const beats = landers.flatMap((lander) => lander.state === "running" && lander.heartbeatAt ? [lander.heartbeatAt] : []).sort((a, b) => Date.parse(b) - Date.parse(a));
   const heard = beats[0] ? `last heard from ${ago(beats[0], now)}` : "with no heartbeat recorded";
+  if (paused) return { text: running ? `Landing is paused, and a turn that had started is still running, ${heard}` : "Landing is paused", glyph: "pause", tone: "neutral" };
   const unsure = paused === null;
   if (!landers.length) return { text: unsure ? "Whether landing is working is unknown" : "Landing isn't paused, but whether it is running is unknown", glyph: "ring", tone: "neutral" };
-  const [text, glyph, tone]: readonly [string, GlyphName, Tone] = running && failed ? ["Landing is running, but one lander failed", "cross", "danger"]
+  const [text, glyph, tone]: readonly [string, GlyphName, Tone] = running && failed ? [`Landing is running, ${heard}, but one lander failed`, "cross", "danger"]
     : failed ? ["Landing failed", "cross", "danger"] : running ? [`Landing is running, ${heard}`, "half", "progress"] : ["Landing is idle", "ring", "neutral"];
   return { text: unsure ? `${text}. Whether it is paused is unknown` : text, glyph, tone };
 }

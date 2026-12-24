@@ -114,8 +114,8 @@ def main():
         reply = {"ok": False, "error": str(error)}
     except ValueError:
         reply = {"ok": False, "error": "unavailable"}
-    # Unescaped, so the answer is no larger than what Control Panel sent.
-    sys.stdout.buffer.write(json.dumps(reply, separators=(",", ":"), ensure_ascii=False).encode() + b"\n")
+    # Unescaped, so the answer is no larger than what Control Panel sent. Half an emoji, left by a cut title, becomes "?".
+    sys.stdout.buffer.write(json.dumps(reply, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace") + b"\n")
 
 
 if __name__ == "__main__":

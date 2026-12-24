@@ -3,6 +3,7 @@ import importlib.machinery
 import importlib.util
 import pathlib
 import unittest
+from unittest import mock
 
 path = str(pathlib.Path(__file__).parent.parent / "enrichlayer-delivery")
 loader = importlib.machinery.SourceFileLoader("delivery", path)
@@ -33,6 +34,21 @@ class Requests(unittest.TestCase):
                 module.reply_for(status, "secret body")
         with self.assertRaisesRegex(module.Refused, "version"):
             module.reply_for(200, '{"version":2}')
+
+    def test_the_time_limit_covers_both_programs_and_leaves_room_to_start(self):
+        # Buzz stops the helper after 5 seconds, counted from before Python starts.
+        self.assertLessEqual(module.BUDGET, 4)
+        given = []
+
+        def slow(command, **options):
+            given.append(options["timeout"])
+            clock[0] += 3
+            return b"aaa.bbb.ccc" if command[0] == "cloudflared" else b"{}\n200"
+
+        clock = [100.0]
+        with mock.patch.object(module.time, "monotonic", lambda: clock[0]), mock.patch.object(module.subprocess, "check_output", slow):
+            module.fetch("/x", 100.0 + module.BUDGET)
+        self.assertEqual(given, [module.BUDGET, module.BUDGET - 3])
 
 
 if __name__ == "__main__":

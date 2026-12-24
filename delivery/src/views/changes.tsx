@@ -100,7 +100,8 @@ export function createChangesView(rt: Runtime): SummaryView {
     const loadMore = () => {
       if (!shown?.nextBefore || loadingMore) return;
       from.current = shown.changes.length;
-      if (wantsMore) { setError(null); setAttempt((n) => n + 1); } else setWant({ key, pages: shown.pages + 1 });
+      setError(null);
+      if (wantsMore) { setAttempt((n) => n + 1); } else setWant({ key, pages: shown.pages + 1 });
     };
     // The button goes with the last page and would take focus with it: the first new row gets it.
     useEffect(() => {
