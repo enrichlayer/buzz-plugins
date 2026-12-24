@@ -845,14 +845,14 @@ async function runHelperJson(host, args, deadline = 15e3) {
 	}
 }
 /** In-memory broker client: discovers configured host patterns once and caches fetched cards per session. */
-function createBrokerClient(getHost, now = Date.now) {
+function createBrokerClient(getHost, now = Date.now, team) {
 	let hostPatterns = [];
 	let previewDrafts = false;
 	let customerHosts = [];
 	let active = 0;
 	const waiting = [];
 	function customer(url) {
-		return matchesBrokerHost(url, customerHosts);
+		return !!team?.managed(url) || matchesBrokerHost(url, customerHosts);
 	}
 	async function localRead(url) {
 		if (active >= 3) await new Promise((resume) => waiting.push(resume));
@@ -879,6 +879,7 @@ function createBrokerClient(getHost, now = Date.now) {
 		return customer(url) || matchesBrokerHost(url, hostPatterns);
 	}
 	function read(url) {
+		if (team?.managed(url)) return void 0;
 		const entry = cache.get(url);
 		if (!entry || now() >= entry.expires) return void 0;
 		return entry.card;
@@ -886,10 +887,12 @@ function createBrokerClient(getHost, now = Date.now) {
 	function load(url) {
 		const cached = read(url);
 		if (cached) return Promise.resolve(cached);
-		const existing = inflight.get(url);
+		const managed = team?.managed(url);
+		const key = (team?.snapshot() ?? "") + "|" + url;
+		const existing = inflight.get(key);
 		if (existing) return existing;
 		const pending = (async () => {
-			const parsed = customer(url) ? await localRead(url) : await runHelperJson(getHost(), ["unfurl", url]);
+			const parsed = managed && team ? await team.load(url) : customer(url) ? await localRead(url) : await runHelperJson(getHost(), ["unfurl", url]);
 			const rawCard = isObject(parsed) && isObject(parsed.card) ? parsed.card : null;
 			if (!rawCard) return null;
 			const title = cleanText(rawCard.title, 200);
@@ -912,6 +915,7 @@ function createBrokerClient(getHost, now = Date.now) {
 					if (issue) card.subtitle = issue.toUpperCase();
 				}
 			}
+			if (managed) return card;
 			if (cache.size >= 128) cache.clear();
 			cache.set(url, {
 				card,
@@ -919,9 +923,9 @@ function createBrokerClient(getHost, now = Date.now) {
 			});
 			return card;
 		})().finally(() => {
-			inflight.delete(url);
+			inflight.delete(key);
 		});
-		inflight.set(url, pending);
+		inflight.set(key, pending);
 		return pending;
 	}
 	return {
@@ -2456,6 +2460,192 @@ var CLOSE_CSS = `
 .el-unfurl-close-button:focus-visible { outline: 2px solid var(--border-focus, #000); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .el-unfurl-close { transition: none; } }
 `;
+// src/private.ts
+var service = "https://buzz-private-preview.verticalint-cloudflare.workers.dev";
+var titles = {
+	intercom: "Intercom",
+	twenty: "Twenty CRM"
+};
+function target(value) {
+	try {
+		const u = new URL(value);
+		if (u.protocol !== "https:" || u.username || u.password) return;
+		if (u.host === "app.intercom.com") {
+			const match = /^\/a\/(?:inbox\/h902oct2\/inbox(?:\/[\w-]+){0,2}\/conversation|apps\/h902oct2\/(?:inbox\/(?:[\w-]+\/){0,3})?conversations?)\/([1-9]\d{0,19})\/?$/.exec(u.pathname);
+			if (match) return {
+				name: "intercom",
+				kind: "conversation",
+				id: match[1]
+			};
+		}
+		if (u.host === "crm.verticalint.co") {
+			const match = /^\/object\/(company|opportunity|interaction)\/([a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})\/?$/.exec(u.pathname);
+			if (match) return {
+				name: "twenty",
+				kind: match[1],
+				id: match[2]
+			};
+		}
+	} catch {
+		return;
+	}
+}
+function privatePreviews(ctx) {
+	const { createElement: h, useEffect, useState, useSyncExternalStore } = ctx.react;
+	const listeners = /* @__PURE__ */ new Set();
+	let version = 0;
+	function viewer() {
+		const s = relayService(ctx)?.snapshot();
+		if (!s?.origin || !s.viewer) return "";
+		try {
+			const community = new URL(s.origin);
+			return community.protocol === "https:" && community.host === "verticalint.communities.buzz.xyz" ? s.viewer : "";
+		} catch {
+			return "";
+		}
+	}
+	const snapshot = () => viewer() + ":" + version;
+	function notifyChange(e) {
+		if (!e.key || e.key.startsWith("enrichlayer.unfurl.device.")) {
+			version++;
+			listeners.forEach((fn) => fn());
+		}
+	}
+	const subscribe = (notify) => {
+		listeners.add(notify);
+		const stop = relayService(ctx)?.subscribe(notify);
+		globalThis.window?.addEventListener("storage", notifyChange);
+		return () => {
+			listeners.delete(notify);
+			stop?.();
+			if (!listeners.size) globalThis.window?.removeEventListener("storage", notifyChange);
+		};
+	};
+	const useConnection = () => useSyncExternalStore(subscribe, snapshot, snapshot);
+	const slot = (name) => "enrichlayer.unfurl.device." + viewer() + "." + name;
+	const saved = (name) => viewer() ? readStored(slot(name)) : null;
+	function save(name, value) {
+		if (!viewer() || !writeStored(slot(name), value)) return false;
+		version++;
+		listeners.forEach((fn) => fn());
+		return true;
+	}
+	async function request(action, name, device, body = {}) {
+		return ctx.host.request({
+			method: "POST",
+			url: service + "/" + action + "/" + name,
+			headers: {
+				Authorization: "Bearer " + device,
+				"Content-Type": "application/json"
+			},
+			body: JSON.stringify(body),
+			timeoutMs: 35e3
+		});
+	}
+	function managed(url) {
+		const t = target(url);
+		return !!t && saved(t.name) !== null;
+	}
+	async function load(url) {
+		const t = target(url);
+		const device = t && saved(t.name);
+		if (!t || !device || device === "off") return null;
+		const before = snapshot();
+		try {
+			const result = await request("card", t.name, device, {
+				kind: t.kind,
+				id: t.id
+			});
+			if (before !== snapshot() || saved(t.name) !== device) return null;
+			if (result.status === 401) save(t.name, "off");
+			return result.status === 200 ? JSON.parse(result.body) : null;
+		} catch {
+			return null;
+		}
+	}
+	function Connection({ name }) {
+		const [code, setCode] = useState("");
+		const [note, setNote] = useState("");
+		const [busy, setBusy] = useState(false);
+		const device = saved(name);
+		const connected = !!device && device !== "off";
+		const title = titles[name];
+		const ui = buttonUi(ctx);
+		const input = fieldOf(ctx.reflect?.get?.("ui"), "Input");
+		if (!ui || typeof input !== "function") return null;
+		const Input = input;
+		async function submit() {
+			const before = snapshot();
+			setBusy(true);
+			try {
+				const result = await request(connected ? "disconnect" : "pair", name, connected ? device : code.trim());
+				if (snapshot() !== before) return;
+				if (connected && [200, 401].includes(result.status)) {
+					if (!save(name, "off")) throw Error();
+				} else {
+					if (connected || result.status !== 200) throw Error();
+					const secret = fieldOf(JSON.parse(result.body), "secret");
+					if (typeof secret !== "string" || !/^[\w-]{43}$/.test(secret) || !save(name, code.trim().split(".")[0] + "." + secret)) throw Error();
+				}
+			} catch {
+				setNote(connected ? "Could not disconnect. Try again." : "Could not connect. Start sign-in again.");
+			} finally {
+				setBusy(false);
+				setCode("");
+			}
+		}
+		return h("div", { className: "el-unfurl-settings-row" }, connected ? h("span", null, title + " connected") : h("span", { className: "el-unfurl-settings-text" }, h("a", {
+			href: service + "/start/" + name,
+			target: "_blank",
+			rel: "noopener noreferrer"
+		}, "Sign in to " + title), h(Input, {
+			type: "password",
+			value: code,
+			disabled: busy,
+			onValueChange: setCode,
+			placeholder: "Paste one-time code",
+			"aria-label": title + " one-time code"
+		})), h(ui.Button, {
+			type: "button",
+			size: "sm",
+			disabled: busy || !connected && !/^[\w-]{43}\.[\w-]{43}$/.test(code.trim()),
+			onClick: () => {
+				submit();
+			}
+		}, connected ? "Disconnect" : "Connect"), note && h("span", { role: "status" }, note));
+	}
+	function Settings() {
+		const key = useConnection();
+		const [available, setAvailable] = useState([]);
+		useEffect(() => {
+			if (!viewer()) return;
+			let live = true;
+			ctx.host.request({
+				method: "GET",
+				url: service + "/available",
+				timeoutMs: 5e3
+			}).then((res) => {
+				const data = JSON.parse(res.body);
+				if (live && res.status === 200 && Array.isArray(data)) setAvailable(data.filter((n) => typeof n === "string"));
+			}).catch(() => {});
+			return () => {
+				live = false;
+			};
+		}, [key]);
+		const names = ["intercom", "twenty"].filter((name) => available.includes(name) || saved(name) && saved(name) !== "off");
+		return viewer() && names.length ? h("section", { className: "el-unfurl-settings" }, h("p", null, "Sign in once per device. Only record IDs from sent messages go to the team service for previews."), names.map((name) => h(Connection, {
+			key: key + name,
+			name
+		}))) : null;
+	}
+	return {
+		managed,
+		load,
+		snapshot,
+		useConnection,
+		Settings
+	};
+}
 // src/apply.ts
 function apply(ctx) {
 	announceVersion();
@@ -2490,7 +2680,8 @@ function apply(ctx) {
 		ctx.effect?.(() => () => sheet.remove());
 	}
 	const videos = createVideos(() => ctx.host);
-	const broker = createBrokerClient(() => ctx.host);
+	const team = privatePreviews(ctx);
+	const broker = createBrokerClient(() => ctx.host, now, team);
 	const brokerReady = broker.refreshHosts().then(() => true, () => false);
 	const SmallCard = smallCardUi(ctx);
 	const { PostCard, VideoCard, BrokerCard, useHeldImage } = createCards({
@@ -2618,8 +2809,9 @@ function apply(ctx) {
 			component({ url, open, messageId, dismiss, size }) {
 				const quietHere = useQuiet();
 				const { isHidden, close } = useClose(url, messageId, dismiss);
+				const connection = team.useConnection();
 				return (messageId || !broker.customer(url)) && broker.matches(url) && !quietHere && !isHidden ? h(BrokerCard, {
-					key: url,
+					key: connection + url,
 					url,
 					open,
 					close,
@@ -2761,6 +2953,11 @@ function apply(ctx) {
 				useId,
 				useState
 			}, quiet, ui, loadChannels)
+		});
+		if (buttonUi(ctx)) cards.register({
+			id: "private-previews",
+			title: "Private link previews",
+			component: team.Settings
 		});
 	}
 }

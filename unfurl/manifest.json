@@ -2,9 +2,9 @@
   "id": "enrichlayer.unfurl",
   "name": "el-unfurl",
   "apiVersion": 1,
-  "description": "Preview X, YouTube and web links. Shorten Linear, Intercom and GitLab links. Sites see your IP and requested URLs. If a public web preview is empty, the team service sees your IP and URL including the query, without the fragment.",
+  "description": "Preview web links and shorten team links. Sites see your IP and requested URLs. For missing public previews the team service sees your IP and URL with query, without fragment. Connected private previews send record IDs to the team service.",
   "host": {
-    "networkOrigins": ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com"],
+    "networkOrigins": ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com", "https://buzz-private-preview.verticalint-cloudflare.workers.dev"],
     "publicPages": true,
     "publicImages": true,
     "processes": [

@@ -18,6 +18,7 @@ import { CARD_CSS, CLOSE_CSS, LINK_CSS, SETTINGS_CSS } from "./styles";
 import type { StoreStorage } from "./types";
 import { postId } from "./x";
 import { createVideos, youtubeId } from "./youtube";
+import { privatePreviews } from "./private";
 import { createBrokerClient } from "./broker";
 
 /** Defined by plugin.js's generated version block (VERSIONING.md), which the build puts above this code. */
@@ -59,7 +60,8 @@ export function apply(ctx: Context): void {
   }
 
   const videos = createVideos(() => ctx.host);
-  const broker = createBrokerClient(() => ctx.host);
+  const team = privatePreviews(ctx);
+  const broker = createBrokerClient(() => ctx.host, now, team);
   const brokerReady = broker.refreshHosts().then(() => true, () => false);
   const SmallCard = smallCardUi(ctx);
   const { PostCard, VideoCard, BrokerCard, useHeldImage } = createCards({ createElement, useEffect, useRef, useState }, runtime, videos, buttonUi(ctx), SmallCard, broker);
@@ -157,7 +159,8 @@ export function apply(ctx: Context): void {
       component({ url, open, messageId, dismiss, size }) {
         const quietHere = useQuiet();
         const { isHidden, close } = useClose(url, messageId, dismiss);
-        return (messageId || !broker.customer(url)) && broker.matches(url) && !quietHere && !isHidden ? h(BrokerCard, { key: url, url, open, close, size, dismiss }) : null;
+        const connection = team.useConnection();
+        return (messageId || !broker.customer(url)) && broker.matches(url) && !quietHere && !isHidden ? h(BrokerCard, { key: connection + url, url, open, close, size, dismiss }) : null;
       },
     });
   });
@@ -276,5 +279,6 @@ export function apply(ctx: Context): void {
       title: "el-unfurl link previews",
       component: createQuietSettings({ createElement, useEffect, useId, useState }, quiet, ui, loadChannels),
     });
+    if (buttonUi(ctx)) cards.register({ id: "private-previews", title: "Private link previews", component: team.Settings });
   }
 }

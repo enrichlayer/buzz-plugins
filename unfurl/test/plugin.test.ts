@@ -14,7 +14,7 @@ test("equivalent status links share a text-only preview and disclose only the ID
   // the plugin's manifest, read as JSON: its host block
   const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8")) as { host: unknown };
   assert.deepEqual(manifest.host, {
-    networkOrigins: ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com"],
+    networkOrigins: ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com", "https://buzz-private-preview.verticalint-cloudflare.workers.dev"],
     publicPages: true,
     publicImages: true,
     processes: [{ id: "unfurl-broker", program: "enrichlayer-unfurl-broker" }],

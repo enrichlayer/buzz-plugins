@@ -1,0 +1,22 @@
+name = "buzz-private-preview"
+main = "worker.mjs"
+account_id = "fc42fab64b7a71c11ced03fee83fe27d"
+compatibility_date = "2026-04-01"
+compatibility_flags = ["global_fetch_strictly_public"]
+workers_dev = true
+preview_urls = false
+[observability]
+enabled = false
+[[durable_objects.bindings]]
+name = "GRANTS"
+class_name = "Grant"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Grant"]
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "427820"
+simple = { limit = 60, period = 60 }
+
+[vars]
+TWENTY_CLIENT_ID = "ef6aff7b-e3f4-4a92-b096-655cd3a720af"

@@ -4,6 +4,7 @@
 // credentials stay outside Buzz Desktop and any organization can configure its own
 // broker in `~/.config/el-unfurl/brokers.json`. Zero internal hosts or secrets are
 // hardcoded here.
+import type { privatePreviews } from "./private";
 import type { Host } from "@buzz/author";
 import { publicUrl } from "./links";
 import { fieldOf, isObject } from "./standard/json";
@@ -102,14 +103,14 @@ export interface BrokerClient {
 }
 
 /** In-memory broker client: discovers configured host patterns once and caches fetched cards per session. */
-export function createBrokerClient(getHost: () => unknown, now = Date.now): BrokerClient {
+export function createBrokerClient(getHost: () => unknown, now = Date.now, team?: ReturnType<typeof privatePreviews>): BrokerClient {
   let hostPatterns: string[] = [];
   let previewDrafts = false;
   let customerHosts: string[] = [];
   let active = 0;
   const waiting: (() => void)[] = [];
   function customer(url: string) {
-    return matchesBrokerHost(url, customerHosts);
+    return !!team?.managed(url) || matchesBrokerHost(url, customerHosts);
   }
   async function localRead(url: string) {
     if (active >= 3) await new Promise<void>(resume => waiting.push(resume));
@@ -138,6 +139,7 @@ export function createBrokerClient(getHost: () => unknown, now = Date.now): Brok
   }
 
   function read(url: string): BrokerCard | null | undefined {
+    if (team?.managed(url)) return undefined;
     const entry = cache.get(url);
     if (!entry || now() >= entry.expires) return undefined;
     return entry.card;
@@ -146,10 +148,12 @@ export function createBrokerClient(getHost: () => unknown, now = Date.now): Brok
   function load(url: string): Promise<BrokerCard | null> {
     const cached = read(url);
     if (cached) return Promise.resolve(cached);
-    const existing = inflight.get(url);
+    const managed = team?.managed(url);
+    const key = (team?.snapshot() ?? "") + "|" + url;
+    const existing = inflight.get(key);
     if (existing) return existing;
     const pending = (async () => {
-      const parsed = customer(url) ? await localRead(url) : await runHelperJson(getHost(), ["unfurl", url]);
+      const parsed = managed && team ? await team.load(url) : customer(url) ? await localRead(url) : await runHelperJson(getHost(), ["unfurl", url]);
       const rawCard = isObject(parsed) && isObject(parsed.card) ? parsed.card : null;
       if (!rawCard) {
         return null;
@@ -177,14 +181,15 @@ export function createBrokerClient(getHost: () => unknown, now = Date.now): Brok
           if (issue) card.subtitle = issue.toUpperCase();
         }
       }
+      if (managed) return card;
       if (cache.size >= 128) cache.clear();
       // A status badge can change while Buzz stays open. Recheck on remount or return, without background polling.
       cache.set(url, { card, expires: card.badge ? now() + 60_000 : Infinity });
       return card;
     })().finally(() => {
-      inflight.delete(url);
+      inflight.delete(key);
     });
-    inflight.set(url, pending);
+    inflight.set(key, pending);
     return pending;
   }
 

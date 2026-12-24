@@ -243,3 +243,15 @@ For Twenty, it uses el-twenty with your configured access to read an opportunity
 Use the exact host of your Twenty instance. The helper returns only card fields, leaves the original link
 intact and never forwards these links to the public preview service. Status refreshes when you return
 after a minute. A missing reader or denied request leaves the original inline link.
+
+### Team-managed private previews
+
+In Buzz settings, open Private link previews and select an available provider. Sign in with your own account.
+Paste the short-lived pairing code into the same provider's field and choose Connect. Do not send that code in chat.
+A device connection lasts up to 30 days. Disconnect removes the grant from the service. To revoke the app itself,
+use the provider's connected-app settings.
+
+These connections require no executable or configuration file. They take priority over local customer rules.
+A refused or disconnected team connection never retries with local credentials. Existing local-only setups continue
+to work until connected. Only links in sent messages trigger private lookups. The service receives the record type
+and ID, never the original query, URL fragment, message text or channel. See helpers/private-preview for deployment.

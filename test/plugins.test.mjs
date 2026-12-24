@@ -36,7 +36,7 @@ const grants = {
       {"id": "tools-mirror-head", "program": "enrichlayer-tools-mirror"},
     ],
   },
-  unfurl: { networkOrigins: ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com"], publicPages: true, publicImages: true,
+  unfurl: { networkOrigins: ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com", "https://buzz-private-preview.verticalint-cloudflare.workers.dev"], publicPages: true, publicImages: true,
     processes: [{ id: "unfurl-broker", program: "enrichlayer-unfurl-broker" }] },
   standups: {"commands": [{"id": "standup-roster", "program": "enrichlayer-standups", "args": [], "maxOutputBytes": 65536}]},
   annotations: undefined,

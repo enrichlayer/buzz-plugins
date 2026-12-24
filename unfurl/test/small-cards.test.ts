@@ -11,7 +11,7 @@ import { host, present, type CardProps, type Renderer } from "./fakes.ts";
 const h = React.createElement;
 type Drawn = { url: string; title: unknown; caption?: unknown; image?: string; loading?: boolean; dismiss?: unknown };
 
-function harness(t: TestContext, overrides: object = {}, web?: Renderer) {
+function harness(t: TestContext, overrides: object = {}, web?: Renderer, services: object = {}) {
   const { window } = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   localStorage.setItem(POST_STORE_KEY, JSON.stringify({ v: 1, posts: [["20", { author: "Jack", handle: "@jack", text: "Hello world", media: [], checkedAt: Date.now() }]] }));
@@ -19,7 +19,7 @@ function harness(t: TestContext, overrides: object = {}, web?: Renderer) {
   const drawn: Drawn[] = [];
   function SmallCard(props: Drawn) { drawn.push(props); return h("a", { "data-small": "", href: props.url }, String(props.title)); }
   apply(host({
-    react: React,
+    ...services, react: React,
     host: { async request() { return { status: 404, body: "" }; }, readPage: () => new Promise(() => {}), async requestBytes() { return { status: 404, headers: {}, body: new Uint8Array() }; }, ...overrides },
     conversation: { ui: { SmallCard }, linkPreviews: { snapshot: () => web ? [web] : [] }, registerLinkPreview(value: Renderer) { renderers[value.id] = value; } },
   }));
@@ -332,4 +332,41 @@ test("customer cards keep the original link and never read drafts, even with dra
   assert.equal(present(drawn.at(-1)).title, "Example · Support");
   assert.equal(present(drawn.at(-1)).caption, "Intercom · Closed · Alex");
   assert.deepEqual(calls, [url]);
+});
+
+test("team previews need no helper and never share grants, queries, drafts or results between viewers", async t => {
+  let viewer = "first";
+  const calls: string[] = [];
+  const {render,renderers,drawn} = harness(t,{
+    async request(req: {url:string;body:string;headers:Record<string,string>}) {
+      calls.push(req.body);
+      assert.equal(req.headers.Authorization, "Bearer device-" + viewer);
+      assert.match(req.url,/^https:\/\/buzz-private-preview\.verticalint-cloudflare\.workers\.dev\/card\/(intercom|twenty)$/);
+      return viewer === "second" ? {status:403,body:"null"} : {status:200,body:JSON.stringify({card:{title:"Private "+(JSON.parse(req.body) as {kind:string}).kind,badge:"Open"}})};
+    },
+  },undefined,{relay:{
+    snapshot:()=>({origin:"https://verticalint.communities.buzz.xyz",viewer}),
+    subscribe:()=>()=>{},
+  }});
+  for (const name of ["twenty","intercom"]) for (const user of ["first","second"]) {
+    localStorage.setItem("enrichlayer.unfurl.device."+user+"."+name,"device-"+user);
+  }
+  await React.act(async()=>{});
+  const renderer=present(renderers["authenticated-broker"]);
+  const crm="https://crm.verticalint.co/object/opportunity/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa?q=private";
+  const chat="https://app.intercom.com/a/inbox/h902oct2/inbox/shared/all/conversation/123#comment";
+  assert.ok(renderer.matches(chat) && renderer.matches(crm));
+  assert.ok(!renderer.matches(chat.replace("h902oct2","another")));
+  await render(renderer.id,{url:chat,size:"small"});
+  assert.deepEqual(calls,[]);
+  for (const url of [chat,crm]) {
+    await render(renderer.id,{url,size:"small",messageId:"original"});
+    assert.equal(present(drawn.at(-1)).url,url);
+    assert.equal(present(drawn.at(-1)).title,url===chat?"Private conversation":"Private opportunity");
+  }
+  assert.deepEqual(calls.map(s=>JSON.parse(s)),[{kind:"conversation",id:"123"},{kind:"opportunity",id:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}]);
+  viewer="second";
+  await render(renderer.id,{url:crm,size:"small",messageId:"original"});
+  assert.equal(document.querySelector("[data-small]"),null);
+  assert.equal(calls.length,3);
 });
