@@ -53,6 +53,8 @@ const HUB_NATIVE_CSS = `
     /* Buttons: Buzz's control-shape button. Outline is a 1px ring on the panel; the primary keeps the
        theme's primary colour (the export's chain), in Buzz's shape. */
     ${N} [data-el-button] { min-height: var(--size-control-sm, 2rem) !important; padding: 0 var(--space-4, 1rem) !important; border-radius: var(--radius-control, 1.25rem) !important; font-size: var(--text-body-sm, .875rem) !important; font-weight: var(--type-weight-semibold, 500) !important; line-height: 1.25rem !important; transition: background-color var(--duration-state, 150ms) var(--easing-state, ease), color var(--duration-state, 150ms) var(--easing-state, ease), box-shadow var(--duration-state, 150ms) var(--easing-state, ease) !important; }
+    /* Keep the full busy label inside the fixed action slot even after the native button padding above. */
+    ${N} [data-el-slot="primary"] > button[data-el-action] { padding-inline: var(--space-1, .25rem) !important; white-space: nowrap; }
     ${N} :is([data-el-button="outline"], [data-variant="outline"]) { background: transparent !important; border: 1px solid var(--border-standard, #e8e8e8) !important; color: var(--text-standard, #191919) !important; }
     ${N} :is([data-el-button="outline"], [data-variant="outline"]):hover:not(:disabled) { background: var(--affordance-subtle, #f5f5f6) !important; border-color: var(--border-standard, #e8e8e8) !important; }
     ${N} [data-el-button="primary"] { border: 1px solid transparent !important; background: var(--component-button-primary-bg, var(--main, var(--accent-9, #000))) !important; color: var(--component-button-primary-fg, var(--accent-contrast, #fff)) !important; }
