@@ -1,10 +1,10 @@
-"""python3 helpers/delivery/test_delivery.py: the helper's request and reply rules, with no network."""
+"""python3 helpers/delivery/test/test_delivery.py: the helper's request and reply rules, with no network."""
 import importlib.machinery
 import importlib.util
 import pathlib
 import unittest
 
-path = str(pathlib.Path(__file__).with_name("enrichlayer-delivery"))
+path = str(pathlib.Path(__file__).parent.parent / "enrichlayer-delivery")
 loader = importlib.machinery.SourceFileLoader("delivery", path)
 module = importlib.util.module_from_spec(importlib.util.spec_from_loader("delivery", loader))
 loader.exec_module(module)

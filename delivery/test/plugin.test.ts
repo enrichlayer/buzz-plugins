@@ -1,6 +1,7 @@
 // Delivery: the built plugin.js registers one page, reads through its one helper command and keeps the last answer
 // when a read fails.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test, { afterEach, beforeEach } from "node:test";
 import type { Context } from "@buzz/author";
 import { JSDOM } from "jsdom";
@@ -42,13 +43,47 @@ test("sends the last position, keeps data on no news and on failure, and recover
   assert.equal(store.snapshot().checkedAt, 2, "a failed read is not a check");
   await store.refresh();
   assert.deepEqual([store.snapshot().error, store.snapshot().data?.cursor], [null, "b"]);
-  assert.deepEqual(sent, [["delivery", { op: "summary" }], ...Array.from({ length: 3 }, () => ["delivery", { op: "summary", cursor: "a" }])]);
+  const asks = [{ op: "summary" }, { op: "summary", cursor: "a" }, { op: "summary", cursor: "a" }, { op: "summary" }];
+  assert.deepEqual(sent, asks.map((ask) => ["delivery", ask]), "asks for everything after a failure, in case the position was refused");
 });
 
-test("a missing helper and an unreadable answer say what is wrong", async () => {
-  await assert.rejects(readChanges({ runCommand: () => Promise.reject(new Error("ENOENT")) }, {}), /helper isn't installed/);
+test("no answer and an unreadable answer say what is wrong", async () => {
+  // Buzz answers null for a program that is missing, fails or runs too long.
+  await assert.rejects(readChanges({ runCommand: async () => null }, {}), /helper didn't answer/);
+  await assert.rejects(readChanges({ runCommand: () => Promise.reject(new Error("closed")) }, {}), /helper didn't answer/);
   await assert.rejects(readChanges({ runCommand: async () => "<html>" }, {}), /couldn't read the delivery data/);
-  await assert.rejects(readChanges({ runCommand: async () => null }, {}), /couldn't read the delivery data/);
+});
+
+test("Buzz passes the helper its request only when the manifest allows input", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8")) as { host: { commands: { id: string; maxInputBytes?: number }[] } };
+  assert.deepEqual(manifest.host.commands.map((command) => [command.id, command.maxInputBytes]), [["delivery", 8192]]);
+});
+
+test("asks again every ten seconds, one read at a time, only while someone can see the page", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let asked = 0, hidden = false, answer = () => {};
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => hidden ? "hidden" : "visible" });
+  const store = createSummaryStore({ runCommand: () => { asked += 1; return new Promise((done) => { answer = () => done(JSON.stringify({ ok: true, notModified: true })); }); } });
+  const flush = async () => { answer(); for (let i = 0; i < 5; i += 1) await Promise.resolve(); };
+  const seen = (value: boolean) => { hidden = !value; document.dispatchEvent(new (document.defaultView as Window & typeof globalThis).Event("visibilitychange")); };
+  const stop = store.subscribe(() => {});
+  assert.equal(asked, 1);
+  void store.refresh();
+  assert.equal(asked, 1, "one at a time");
+  await flush();
+  t.mock.timers.tick(10_000);
+  assert.equal(asked, 2);
+  await flush();
+  seen(false);
+  t.mock.timers.tick(60_000);
+  assert.equal(asked, 2, "hidden: no reads");
+  seen(true);
+  assert.equal(asked, 3, "visible again: reads at once");
+  await flush();
+  stop();
+  t.mock.timers.tick(60_000);
+  seen(true);
+  assert.equal(asked, 3, "nobody is looking: no timer or listener is left");
 });
 
 test("times and return reasons read plainly", () => {

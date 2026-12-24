@@ -95,12 +95,17 @@ export function createChangeView(rt: Runtime): ComponentType<ChangeViewProps> {
     const mergeSha = change.mergeSha ?? merged?.mergeSha ?? null;
     const done = ["check", "success"] as const, idle = ["ring", "neutral"] as const, now = ["half", "progress"] as const, returned = ["return", "danger"] as const;
     const none = (name: string): Stage => ({ name, status: "waiting", words: "Not reached", mark: idle });
+    // Landing proves neither an approval nor a batch: each is claimed only from its own record.
+    const approved = change.approvedAt !== null || events.some((event) => event.kind === "reviewed" && event.verdict === "approve");
+    const inBatch = change.batchId !== null || events.some((event) => event.kind === "batched" || event.kind === "merged" && event.batchId !== null);
     const by = change.reviewer ? <Reviewer raw={change.reviewer} /> : undefined;
     const written: Stage = state === "working" && !landed ? { name: "Written", status: "current", words: "In progress", mark: now, at: change.createdAt } : { name: "Written", status: "done", words: "Done", mark: done, at: change.createdAt };
-    const reviewed: Stage = landed || state === "approved" || state === "batched" ? { name: "Reviewed", status: "done", words: "Approved", mark: done, at: change.approvedAt, note: by }
+    const reviewed: Stage = landed && !approved ? { name: "Reviewed", status: "unknown", words: "No approval recorded", mark: idle, note: by }
+      : landed || state === "approved" || state === "batched" ? { name: "Reviewed", status: "done", words: "Approved", mark: done, at: change.approvedAt, note: by }
       : state === "review" ? { name: "Reviewed", status: "current", words: "Waiting for a verdict", mark: now, note: by }
       : state === "changes" ? { name: "Reviewed", status: "returned", words: "Changes requested", mark: returned, note: by } : none("Reviewed");
-    const batched: Stage = landed ? { name: "Batched", status: "done", words: "Done", mark: done, note: returns ? `Returned ${times(returns)} before landing` : undefined }
+    const batched: Stage = landed && !inBatch ? { name: "Batched", status: "unknown", words: "No batch recorded", mark: idle }
+      : landed ? { name: "Batched", status: "done", words: "Done", mark: done, note: returns ? `Returned ${times(returns)} before landing` : undefined }
       : state === "batched" ? { name: "Batched", status: "current", words: "In a batch now", mark: now, note: returns ? `Returned ${times(returns)} before` : undefined }
       : returns ? { name: "Batched", status: "returned", words: `Returned ${times(returns)}`, mark: returned, at: change.lastReturn?.at, note: state === "approved" ? "Waiting for another batch" : undefined }
       : state === "approved" ? { name: "Batched", status: "current", words: "Waiting for a batch", mark: now } : none("Batched");
@@ -182,8 +187,8 @@ export function createChangeView(rt: Runtime): ComponentType<ChangeViewProps> {
         (failure: unknown) => take(() => setError(failure instanceof Error ? failure.message : "This change couldn't be read.")));
     }, [id, revision, attempt]);
     const loaded = detail !== null;
-    // Not if the person moved on while it loaded.
-    useEffect(() => { if (loaded && document.activeElement === focused.current) title.current?.focus({ preventScroll: true }); }, [loaded]);
+    // Not if the person moved on while it loaded. Hiding the list they came from can leave focus on the body.
+    useEffect(() => { if (loaded && (document.activeElement === focused.current || document.activeElement === document.body)) title.current?.focus({ preventScroll: true }); }, [loaded]);
 
     // The page already shows the summary's own error: do not say the same thing twice.
     const failed = error ? <div className={`${ROOT}-notice`} role="alert"><p>{error === rt.store.snapshot().error ? "This change couldn't be read." : error}</p>{detail ? <p className={`${ROOT}-meta`}>What you see below is from the last successful read and may be out of date.</p> : null}<div><parts.Button onClick={() => setAttempt((n) => n + 1)}>Try again</parts.Button></div></div> : null;

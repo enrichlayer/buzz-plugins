@@ -1,7 +1,7 @@
 // The landing queue: whether landing works right now, what is landing, what waits, and what came back and why.
 import type { ReactNode } from "react";
 import type { Batch, ChangeRow, DeliverySummary, Lander, Queue } from "../contract";
-import { returnReason, STATE_LABEL } from "../format";
+import { ago, returnReason, STATE_LABEL } from "../format";
 import type { GlyphName, Go, Runtime, SummaryView, Tone } from "../parts";
 import { ROOT } from "../styles";
 import { createChangeLines } from "./commits";
@@ -25,15 +25,18 @@ const LANDER: Readonly<Record<Lander["state"], readonly [string, GlyphName, Tone
 };
 type Status = Readonly<{ text: string; glyph: GlyphName; tone: Tone }>;
 /** One sentence from the pause switch and the landers. Either can be unknown on its own, and unknown is never "running". */
-function statusOf({ queue, sources }: DeliverySummary): Status {
+function statusOf({ queue, sources }: DeliverySummary, now: number): Status {
   const paused = sources.queueControl.status === "ok" ? queue.paused : null;
   const landers = sources.lander.status === "ok" ? queue.landers : [];
   const running = landers.some((lander) => lander.state === "running"), failed = landers.some((lander) => lander.state === "failed");
   if (paused) return { text: running ? "Landing is paused, and a turn that had started is still running" : "Landing is paused", glyph: "pause", tone: "neutral" };
+  // A turn can die without saying so: the sentence carries how long ago it was last heard from.
+  const beats = landers.flatMap((lander) => lander.state === "running" && lander.heartbeatAt ? [lander.heartbeatAt] : []).sort((a, b) => Date.parse(b) - Date.parse(a));
+  const heard = beats[0] ? `last heard from ${ago(beats[0], now)}` : "with no heartbeat recorded";
   const unsure = paused === null;
   if (!landers.length) return { text: unsure ? "Whether landing is working is unknown" : "Landing isn't paused, but whether it is running is unknown", glyph: "ring", tone: "neutral" };
   const [text, glyph, tone]: readonly [string, GlyphName, Tone] = running && failed ? ["Landing is running, but one lander failed", "cross", "danger"]
-    : failed ? ["Landing failed", "cross", "danger"] : running ? ["Landing is running", "half", "progress"] : ["Landing is idle", "ring", "neutral"];
+    : failed ? ["Landing failed", "cross", "danger"] : running ? [`Landing is running, ${heard}`, "half", "progress"] : ["Landing is idle", "ring", "neutral"];
   return { text: unsure ? `${text}. Whether it is paused is unknown` : text, glyph, tone };
 }
 
@@ -71,7 +74,7 @@ export function createQueueView(rt: Runtime): SummaryView {
         {lander.startedAt ? <span>Started <Time iso={lander.startedAt} now={now} sentence /></span> : <span>Start time not recorded</span>}
         {lander.landedThisTurn === null ? null : <span>{lander.landedThisTurn} landed this turn</span>}</>}
       end={lander.heartbeatAt ? <span>Last heartbeat <Time iso={lander.heartbeatAt} now={now} sentence /></span> : <span>No heartbeat recorded</span>}>
-      {lander.state === "failed" ? <><p className={`${ROOT}-queue-text`}>{first || "No reason recorded"}</p>
+      {detail || lander.state === "failed" ? <><p className={`${ROOT}-queue-text`}>{lander.state === "failed" ? "" : "Last finished turn: "}{first || "No reason recorded"}</p>
         {detail && detail !== first ? <details><summary>Full detail</summary><pre className={`${ROOT}-detail`} tabIndex={0}>{detail}</pre></details> : null}</> : null}
     </Row>;
   }
@@ -103,7 +106,7 @@ export function createQueueView(rt: Runtime): SummaryView {
         end={<span>Approved <Time iso={change.approvedAt} now={now} sentence /></span>} />)}</Group>
         : <Empty>{waitingTotal ? "The waiting changes weren't sent" : "No approved changes are waiting"}</Empty>}
       <More total={waiting.length} first={FIRST_WAITING} open={open} setOpen={setOpen}>
-        {waitingTotal > waiting.length ? <><Button onClick={() => go.view("changes")}>See all in Changes</Button>{open ? <span className={`${ROOT}-meta`}>Showing {waiting.length} of {waitingTotal}</span> : null}</> : null}
+        {waitingTotal > waiting.length ? <><Button onClick={() => go.view("changes", "approved")}>See all in Changes</Button>{open ? <span className={`${ROOT}-meta`}>Showing {waiting.length} of {waitingTotal}</span> : null}</> : null}
       </More>
     </Section>;
   }
@@ -134,7 +137,7 @@ export function createQueueView(rt: Runtime): SummaryView {
   }
 
   return function QueueView({ data, now, go }) {
-    const { queue, sources } = data, status = statusOf(data), known = sources.ledger.status === "ok", controlKnown = sources.queueControl.status === "ok";
+    const { queue, sources } = data, status = statusOf(data, now), known = sources.ledger.status === "ok", controlKnown = sources.queueControl.status === "ok";
     const lock = controlKnown ? queue.lock : null, paused = controlKnown && queue.paused;
     const isLanding = (batch: Batch) => lock !== null && batch.batchId === lock.batchId;
     const batches = [...queue.batches].sort((a, b) => Number(isLanding(b)) - Number(isLanding(a)));

@@ -22,23 +22,22 @@ function fieldOf(value, key) {
 // src/client.ts
 var MESSAGES = {
 	signin: "Your Control Panel sign-in has expired. Run “cloudflared access login cp.enrichlayer.com” in a terminal, then try again.",
+	cloudflared: "The Delivery helper needs cloudflared, which isn't installed on this computer.",
+	toolarge: "Control Panel sent more delivery data than Buzz can take.",
 	forbidden: "Your account can't read delivery data. It is open to the engineering group in Control Panel.",
 	missing: "Control Panel has no record of this.",
 	version: "Control Panel sent a newer format. Update the Delivery plugin.",
 	unreachable: "Couldn't reach Control Panel. Check your connection.",
 	unavailable: "Control Panel couldn't read the delivery data."
 };
-var HELPER_MISSING = "The Delivery helper isn't installed on this computer. Run your Tools setup, then try again.";
+/** Buzz answers null, without a reason, for a program that is missing, fails or runs past its 5 seconds. */
+var HELPER_SILENT = "The Delivery helper didn't answer. It may not be installed on this computer (the plugin's README says how), or it took too long.";
 async function read(host, request) {
-	let raw;
-	try {
-		raw = await host.runCommand("delivery", JSON.stringify(request));
-	} catch {
-		throw new Error(HELPER_MISSING);
-	}
+	const raw = await host.runCommand("delivery", JSON.stringify(request)).catch(() => null);
+	if (raw === null) throw new Error(HELPER_SILENT);
 	let reply;
 	try {
-		reply = JSON.parse(raw ?? "");
+		reply = JSON.parse(raw);
 	} catch {
 		throw new Error(MESSAGES.unavailable);
 	}
@@ -95,7 +94,7 @@ function createSummaryStore(host, now = Date.now) {
 		try {
 			const reply = await read(host, {
 				op: "summary",
-				...state.data ? { cursor: state.data.cursor } : {}
+				...state.data && !state.error ? { cursor: state.data.cursor } : {}
 			});
 			set({
 				reading: false,
@@ -591,6 +590,8 @@ function createChangeView(rt) {
 			words: "Not reached",
 			mark: idle
 		});
+		const approved = change.approvedAt !== null || events.some((event) => event.kind === "reviewed" && event.verdict === "approve");
+		const inBatch = change.batchId !== null || events.some((event) => event.kind === "batched" || event.kind === "merged" && event.batchId !== null);
 		const by = change.reviewer ? /* @__PURE__ */ React.createElement(Reviewer, { raw: change.reviewer }) : void 0;
 		return [
 			state === "working" && !landed ? {
@@ -606,7 +607,13 @@ function createChangeView(rt) {
 				mark: done,
 				at: change.createdAt
 			},
-			landed || state === "approved" || state === "batched" ? {
+			landed && !approved ? {
+				name: "Reviewed",
+				status: "unknown",
+				words: "No approval recorded",
+				mark: idle,
+				note: by
+			} : landed || state === "approved" || state === "batched" ? {
 				name: "Reviewed",
 				status: "done",
 				words: "Approved",
@@ -626,7 +633,12 @@ function createChangeView(rt) {
 				mark: returned,
 				note: by
 			} : none("Reviewed"),
-			landed ? {
+			landed && !inBatch ? {
+				name: "Batched",
+				status: "unknown",
+				words: "No batch recorded",
+				mark: idle
+			} : landed ? {
 				name: "Batched",
 				status: "done",
 				words: "Done",
@@ -777,7 +789,7 @@ function createChangeView(rt) {
 		]);
 		const loaded = detail !== null;
 		useEffect(() => {
-			if (loaded && document.activeElement === focused.current) title.current?.focus({ preventScroll: true });
+			if (loaded && (document.activeElement === focused.current || document.activeElement === document.body)) title.current?.focus({ preventScroll: true });
 		}, [loaded]);
 		const failed = error ? /* @__PURE__ */ React.createElement("div", {
 			className: `${ROOT}-notice`,
@@ -881,8 +893,7 @@ function createChangesView(rt) {
 	const kept = {
 		filter: "all",
 		text: "",
-		list: null,
-		opened: null
+		list: null
 	};
 	/** One of an issue's changes. They share a title, so what differs leads. */
 	function IssueChange({ change, now, go }) {
@@ -916,16 +927,20 @@ function createChangesView(rt) {
 			}))
 		}, change.lastReturn && change.state !== "landed" ? /* @__PURE__ */ React.createElement(parts.Reason, { reason: change.lastReturn.reason }) : null);
 	}
-	return function ChangesView({ data, now, go }) {
-		const [filter, setFilter] = useState(kept.filter);
-		const [text, setText] = useState(kept.text);
-		const [q, setQ] = useState(() => searchOf(kept.text));
+	return function ChangesView({ data, now, go, state: asked }) {
+		const [filter, setFilter] = useState(asked ?? kept.filter);
+		const [text, setText] = useState(asked ? "" : kept.text);
+		const [q, setQ] = useState(() => searchOf(text));
 		const [list, setList] = useState(kept.list);
 		const [error, setError] = useState(null);
-		const [more, setMore] = useState(null);
 		const [attempt, setAttempt] = useState(0);
 		const root = useRef(null);
 		const key = `${filter} ${q}`;
+		const [want, setWant] = useState({
+			key,
+			pages: kept.list?.key === key ? kept.list.pages : 1
+		});
+		const pages = want.key === key ? want.pages : 1;
 		const current = useRef(key);
 		current.current = key;
 		const turn = useRef({
@@ -957,17 +972,25 @@ function createChangesView(rt) {
 					apply();
 				}
 			};
-			readChanges(rt.host, query).then((page) => take(() => {
-				setError(null);
-				setList((old) => old?.key === key && old.pages > 1 ? {
-					...old,
-					changes: append(page.changes, old.changes)
-				} : {
+			const readAll = async () => {
+				let page = await readChanges(rt.host, query), changes = page.changes;
+				for (let read = 1; read < pages && page.nextBefore; read += 1) {
+					page = await readChanges(rt.host, {
+						...query,
+						before: page.nextBefore
+					});
+					changes = append(changes, page.changes);
+				}
+				return {
 					key,
-					changes: page.changes,
+					changes,
 					nextBefore: page.nextBefore,
-					pages: 1
-				});
+					pages
+				};
+			};
+			readAll().then((next) => take(() => {
+				setError(null);
+				setList(next);
 			}), (failure) => take(() => setError({
 				key,
 				message: messageOf(failure)
@@ -975,49 +998,28 @@ function createChangesView(rt) {
 		}, [
 			key,
 			data.cursor,
-			attempt
+			attempt,
+			pages
 		]);
-		const focusRow = (index) => root.current?.querySelectorAll(`.${ROOT}-open`)[index]?.focus();
-		useEffect(() => {
-			const index = kept.list?.changes.findIndex((row) => row.changeId === kept.opened) ?? -1;
-			kept.opened = null;
-			if (index >= 0 && document.activeElement === document.body) focusRow(index);
-		}, []);
 		const shown = list?.key === key ? list : null, failure = error?.key === key ? error.message : null;
-		const loadingMore = more?.key === key && more.error === null;
+		const wantsMore = shown !== null && pages > shown.pages, loadingMore = wantsMore && failure === null;
+		const from = useRef(null);
 		const loadMore = () => {
 			if (!shown?.nextBefore || loadingMore) return;
-			const from = shown.changes.length, before = shown.nextBefore;
-			setMore({
+			from.current = shown.changes.length;
+			if (wantsMore) {
+				setError(null);
+				setAttempt((n) => n + 1);
+			} else setWant({
 				key,
-				error: null
+				pages: shown.pages + 1
 			});
-			readChanges(rt.host, {
-				...query,
-				before
-			}).then((page) => {
-				setMore((old) => old?.key === key ? null : old);
-				setList((old) => old?.key === key ? {
-					key,
-					changes: append(old.changes, page.changes),
-					nextBefore: page.nextBefore,
-					pages: old.pages + 1
-				} : old);
-				if (!page.nextBefore && current.current === key) requestAnimationFrame(() => {
-					if (document.activeElement === document.body) focusRow(from);
-				});
-			}, (failed) => setMore((old) => old?.key === key ? {
-				key,
-				error: messageOf(failed)
-			} : old));
 		};
-		const open = {
-			...go,
-			change(id) {
-				kept.opened = id;
-				go.change(id);
-			}
-		};
+		useEffect(() => {
+			if (from.current === null || !shown || shown.changes.length <= from.current) return;
+			if (document.activeElement === document.body) root.current?.querySelectorAll(`.${ROOT}-open`)[from.current]?.focus();
+			from.current = null;
+		}, [list]);
 		const known = data.sources.ledger.status === "ok";
 		const total = STATES.reduce((sum, state) => sum + data.counts[state], 0);
 		const search = {
@@ -1052,7 +1054,7 @@ function createChangesView(rt) {
 			source: data.sources.ledger,
 			what: "The change ledger",
 			now
-		}), failure ? /* @__PURE__ */ React.createElement("div", {
+		}), failure && !wantsMore ? /* @__PURE__ */ React.createElement("div", {
 			className: `${ROOT}-notice`,
 			role: "alert"
 		}, /* @__PURE__ */ React.createElement("p", null, failure === rt.store.snapshot().error ? "The changes couldn't be read." : failure), shown ? /* @__PURE__ */ React.createElement("p", { className: `${ROOT}-meta` }, "The list below is from the last successful read and may be out of date.") : null, retry) : null, shown ? /* @__PURE__ */ React.createElement("div", { className: `${C}-list` }, /* @__PURE__ */ React.createElement("div", {
@@ -1065,12 +1067,12 @@ function createChangesView(rt) {
 			key: row.changeId,
 			change: row,
 			now,
-			go: open
+			go
 		})))) : shown.changes.length ? /* @__PURE__ */ React.createElement(parts.Group, null, shown.changes.map((row) => /* @__PURE__ */ React.createElement(parts.ChangeItem, {
 			key: row.changeId,
 			change: row,
 			now,
-			go: open,
+			go,
 			reason: false
 		}))) : known ? /* @__PURE__ */ React.createElement("div", {
 			className: `${ROOT}-group ${ROOT}-empty ${C}-none`,
@@ -1078,7 +1080,7 @@ function createChangesView(rt) {
 		}, /* @__PURE__ */ React.createElement("p", null, wanted ? `No changes${wanted}.` : "No changes are recorded yet."), q && filter !== "all" ? /* @__PURE__ */ React.createElement(parts.Button, { onClick: () => setFilter("all") }, "Search every state") : q ? /* @__PURE__ */ React.createElement(parts.Button, { onClick: () => {
 			setText("");
 			setQ("");
-		} }, "Clear search") : null) : null, shown.nextBefore ? /* @__PURE__ */ React.createElement("div", { className: `${C}-more` }, /* @__PURE__ */ React.createElement(parts.Button, { onClick: loadMore }, loadingMore ? "Loading…" : "Load more"), more?.key === key && more.error ? /* @__PURE__ */ React.createElement("p", { role: "alert" }, more.error) : null) : null) : failure ? null : /* @__PURE__ */ React.createElement(parts.Skeleton, { rows: 8 }));
+		} }, "Clear search") : null) : null, shown.nextBefore ? /* @__PURE__ */ React.createElement("div", { className: `${C}-more` }, /* @__PURE__ */ React.createElement(parts.Button, { onClick: loadMore }, loadingMore ? "Loading…" : "Load more"), wantsMore && failure ? /* @__PURE__ */ React.createElement("p", { role: "alert" }, failure) : null) : null) : failure ? null : /* @__PURE__ */ React.createElement(parts.Skeleton, { rows: 8 }));
 	};
 }
 // src/views/commits.tsx
@@ -1309,7 +1311,7 @@ var LANDER = {
 	]
 };
 /** One sentence from the pause switch and the landers. Either can be unknown on its own, and unknown is never "running". */
-function statusOf({ queue, sources }) {
+function statusOf({ queue, sources }, now) {
 	const paused = sources.queueControl.status === "ok" ? queue.paused : null;
 	const landers = sources.lander.status === "ok" ? queue.landers : [];
 	const running = landers.some((lander) => lander.state === "running"), failed = landers.some((lander) => lander.state === "failed");
@@ -1318,6 +1320,8 @@ function statusOf({ queue, sources }) {
 		glyph: "pause",
 		tone: "neutral"
 	};
+	const beats = landers.flatMap((lander) => lander.state === "running" && lander.heartbeatAt ? [lander.heartbeatAt] : []).sort((a, b) => Date.parse(b) - Date.parse(a));
+	const heard = beats[0] ? `last heard from ${ago(beats[0], now)}` : "with no heartbeat recorded";
 	const unsure = paused === null;
 	if (!landers.length) return {
 		text: unsure ? "Whether landing is working is unknown" : "Landing isn't paused, but whether it is running is unknown",
@@ -1333,7 +1337,7 @@ function statusOf({ queue, sources }) {
 		"cross",
 		"danger"
 	] : running ? [
-		"Landing is running",
+		`Landing is running, ${heard}`,
 		"half",
 		"progress"
 	] : [
@@ -1406,7 +1410,7 @@ function createQueueView(rt) {
 				now,
 				sentence: true
 			})) : /* @__PURE__ */ React.createElement("span", null, "No heartbeat recorded")
-		}, lander.state === "failed" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: `${ROOT}-queue-text` }, first || "No reason recorded"), detail && detail !== first ? /* @__PURE__ */ React.createElement("details", null, /* @__PURE__ */ React.createElement("summary", null, "Full detail"), /* @__PURE__ */ React.createElement("pre", {
+		}, detail || lander.state === "failed" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: `${ROOT}-queue-text` }, lander.state === "failed" ? "" : "Last finished turn: ", first || "No reason recorded"), detail && detail !== first ? /* @__PURE__ */ React.createElement("details", null, /* @__PURE__ */ React.createElement("summary", null, "Full detail"), /* @__PURE__ */ React.createElement("pre", {
 			className: `${ROOT}-detail`,
 			tabIndex: 0
 		}, detail)) : null) : null);
@@ -1479,7 +1483,7 @@ function createQueueView(rt) {
 			first: FIRST_WAITING,
 			open,
 			setOpen
-		}, waitingTotal > waiting.length ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Button, { onClick: () => go.view("changes") }, "See all in Changes"), open ? /* @__PURE__ */ React.createElement("span", { className: `${ROOT}-meta` }, "Showing ", waiting.length, " of ", waitingTotal) : null) : null));
+		}, waitingTotal > waiting.length ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Button, { onClick: () => go.view("changes", "approved") }, "See all in Changes"), open ? /* @__PURE__ */ React.createElement("span", { className: `${ROOT}-meta` }, "Showing ", waiting.length, " of ", waitingTotal) : null) : null));
 	}
 	function ReturnRow({ group: { summary, returned }, now, go }) {
 		const [open, setOpen] = useState(false), reasons = reasonsOf(returned), many = reasons.length > 1;
@@ -1531,7 +1535,7 @@ function createQueueView(rt) {
 		}));
 	}
 	return function QueueView({ data, now, go }) {
-		const { queue, sources } = data, status = statusOf(data), known = sources.ledger.status === "ok", controlKnown = sources.queueControl.status === "ok";
+		const { queue, sources } = data, status = statusOf(data, now), known = sources.ledger.status === "ok", controlKnown = sources.queueControl.status === "ok";
 		const lock = controlKnown ? queue.lock : null, paused = controlKnown && queue.paused;
 		const isLanding = (batch) => lock !== null && batch.batchId === lock.batchId;
 		const batches = [...queue.batches].sort((a, b) => Number(isLanding(b)) - Number(isLanding(a)));
@@ -1647,14 +1651,24 @@ function apply(ctx) {
 		const target = navigation?.target;
 		const route = target?.kind === "plugin" ? routeOf(target.route?.params) : null;
 		const [view, setView] = useState(route?.view ?? "commits");
+		const [asked, setAsked] = useState();
 		const [change, setChange] = useState(route?.change ?? null);
 		const [now, setNow] = useState(() => Date.now());
 		const scroller = useRef(null);
 		const opener = useRef(null);
 		const place = useRef(0);
+		/** Keeps where the reader was, unless a change is already open over it. */
+		const leave = (from) => {
+			if (change !== null) return;
+			place.current = scroller.current?.scrollTop ?? 0;
+			opener.current = from instanceof HTMLElement ? from : null;
+		};
 		useEffect(() => {
-			if (route?.change) setChange(route.change);
-			else if (route?.view) {
+			if (route?.change) {
+				leave(null);
+				setChange(route.change);
+			} else if (route?.view) {
+				setAsked(void 0);
 				setView(route.view);
 				setChange(null);
 			}
@@ -1668,15 +1682,13 @@ function apply(ctx) {
 		}, [state.checkedAt]);
 		const go = {
 			change(id) {
-				if (change === null) {
-					place.current = scroller.current?.scrollTop ?? 0;
-					opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-				}
+				leave(document.activeElement);
 				setChange(id);
 				scroller.current?.scrollTo?.(0, 0);
 			},
-			view(next) {
+			view(next, state) {
 				setChange(null);
+				setAsked(state);
 				setView(next);
 				scroller.current?.scrollTo?.(0, 0);
 			}
@@ -1684,7 +1696,7 @@ function apply(ctx) {
 		const back = () => {
 			setChange(null);
 			requestAnimationFrame(() => {
-				opener.current?.focus?.({ preventScroll: true });
+				(opener.current?.isConnected ? opener.current : scroller.current?.querySelector(`.${ROOT}-tab[aria-current]`))?.focus({ preventScroll: true });
 				scroller.current?.scrollTo?.(0, place.current);
 			});
 		};
@@ -1715,12 +1727,16 @@ function apply(ctx) {
 			key: id,
 			className: `${ROOT}-tab`,
 			to: { view: id },
-			open: () => setView(id),
+			open: () => {
+				setAsked(void 0);
+				setView(id);
+			},
 			"aria-current": id === view ? "page" : void 0
 		}, label, count[id] === void 0 ? null : /* @__PURE__ */ React.createElement("span", { className: `${ROOT}-count` }, count[id])))), /* @__PURE__ */ React.createElement("div", null, data ? /* @__PURE__ */ React.createElement(Current, {
 			data,
 			now,
-			go
+			go,
+			state: asked
 		}) : error ? null : /* @__PURE__ */ React.createElement(parts.Skeleton, null)))));
 	}
 	ctx.pages.register({

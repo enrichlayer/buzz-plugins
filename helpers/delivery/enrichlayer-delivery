@@ -8,11 +8,14 @@ import json
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import quote, urlencode
 
 ORIGIN = "https://cp.enrichlayer.com"
 BASE = "/api/factory/delivery"
 REPO = "vertical-int/tools"
+# Buzz stops a command after 5 seconds: answer before that, so the page can say what went wrong.
+BUDGET = 4
 STATES = {"working", "review", "changes", "approved", "batched", "landed"}
 
 
@@ -65,10 +68,14 @@ def reply_for(status, body):
     raise Refused({302: "signin", 401: "signin", 403: "forbidden", 404: "missing"}.get(status, "unavailable"))
 
 
-def token():
+def token(deadline):
     try:
         value = subprocess.check_output(["cloudflared", "access", "token", "--app=" + ORIGIN],
-                                        stderr=subprocess.DEVNULL, timeout=8).decode().strip()
+                                        stderr=subprocess.DEVNULL, timeout=left(deadline)).decode().strip()
+    except FileNotFoundError:
+        raise Refused("cloudflared") from None
+    except subprocess.TimeoutExpired:
+        raise Refused("unreachable") from None
     except (OSError, subprocess.SubprocessError):
         raise Refused("signin") from None
     if not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", value):
@@ -76,12 +83,20 @@ def token():
     return value
 
 
-def fetch(path):
+def left(deadline):
+    return max(0.1, deadline - time.monotonic())
+
+
+def fetch(path, deadline):
+    header = ("cf-access-token: " + token(deadline)).encode()
     try:
         out = subprocess.check_output(
-            ["curl", "-q", "-sS", "--proto", "=https", "--max-time", "20", "--max-filesize", "900000",
+            ["curl", "-q", "-sS", "--proto", "=https", "--max-filesize", "900000",
              "-w", "\n%{http_code}", "-H", "@-", ORIGIN + path],
-            input=("cf-access-token: " + token()).encode(), stderr=subprocess.DEVNULL, timeout=24)
+            input=header, stderr=subprocess.DEVNULL, timeout=left(deadline))
+    except subprocess.CalledProcessError as error:
+        # 63: the answer was larger than --max-filesize.
+        raise Refused("toolarge" if error.returncode == 63 else "unreachable") from None
     except (OSError, subprocess.SubprocessError):
         raise Refused("unreachable") from None
     body, _, status = out.decode().rpartition("\n")
@@ -89,16 +104,18 @@ def fetch(path):
 
 
 def main():
+    deadline = time.monotonic() + BUDGET
     try:
         request = json.loads(sys.stdin.read(8192))
         if not isinstance(request, dict):
             raise Refused("request")
-        reply = reply_for(*fetch(path_for(request)))
+        reply = reply_for(*fetch(path_for(request), deadline))
     except Refused as error:
         reply = {"ok": False, "error": str(error)}
     except ValueError:
         reply = {"ok": False, "error": "unavailable"}
-    print(json.dumps(reply, separators=(",", ":")))
+    # Unescaped, so the answer is no larger than what Control Panel sent.
+    sys.stdout.buffer.write(json.dumps(reply, separators=(",", ":"), ensure_ascii=False).encode() + b"\n")
 
 
 if __name__ == "__main__":

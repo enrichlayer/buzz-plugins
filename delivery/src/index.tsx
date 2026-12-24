@@ -3,6 +3,7 @@
 import type { Context } from "@buzz/author";
 import type { ComponentProps } from "react";
 import { createSummaryStore } from "./client";
+import type { ChangeState } from "./contract";
 import { ago } from "./format";
 import { createParts, type Go, type Runtime, type SummaryView, type View } from "./parts";
 import { fieldOf } from "./standard/json";
@@ -64,25 +65,32 @@ export function apply(ctx: Context) {
     const target: PageVisit["target"] = navigation?.target;
     const route = target?.kind === "plugin" ? routeOf(target.route?.params) : null;
     const [view, setView] = useState<View>(route?.view ?? "commits");
+    const [asked, setAsked] = useState<ChangeState | undefined>();
     const [change, setChange] = useState<string | null>(route?.change ?? null);
     const [now, setNow] = useState(() => Date.now());
     const scroller = useRef<HTMLElement>(null);
     // Where the reader was in the list, which stays mounted (hidden) while a change is open.
     const opener = useRef<HTMLElement | null>(null);
     const place = useRef(0);
+    /** Keeps where the reader was, unless a change is already open over it. */
+    const leave = (from: Element | null) => {
+      if (change !== null) return;
+      place.current = scroller.current?.scrollTop ?? 0;
+      opener.current = from instanceof HTMLElement ? from : null;
+    };
     useEffect(() => {
-      if (route?.change) setChange(route.change);
-      else if (route?.view) { setView(route.view); setChange(null); }
+      if (route?.change) { leave(null); setChange(route.change); }
+      else if (route?.view) { setAsked(undefined); setView(route.view); setChange(null); }
     }, [target]);
     // Ages move even when nothing changes.
     useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 5_000); return () => clearInterval(timer); }, []);
     useEffect(() => { if (state.checkedAt) setNow(Date.now()); }, [state.checkedAt]);
 
     const go: Go = {
-      change(id) { if (change === null) { place.current = scroller.current?.scrollTop ?? 0; opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; } setChange(id); scroller.current?.scrollTo?.(0, 0); },
-      view(next) { setChange(null); setView(next); scroller.current?.scrollTo?.(0, 0); },
+      change(id) { leave(document.activeElement); setChange(id); scroller.current?.scrollTo?.(0, 0); },
+      view(next, state) { setChange(null); setAsked(state); setView(next); scroller.current?.scrollTo?.(0, 0); },
     };
-    const back = () => { setChange(null); requestAnimationFrame(() => { opener.current?.focus?.({ preventScroll: true }); scroller.current?.scrollTo?.(0, place.current); }); };
+    const back = () => { setChange(null); requestAnimationFrame(() => { (opener.current?.isConnected ? opener.current : scroller.current?.querySelector<HTMLElement>(`.${ROOT}-tab[aria-current]`))?.focus({ preventScroll: true }); scroller.current?.scrollTo?.(0, place.current); }); };
     const { data, error, checkedAt } = state;
     const Current = views[view];
     const count: Partial<Record<View, number>> = data?.sources.ledger.status === "ok" ? { queue: data.queue.batches.length + data.queue.waitingTotal } : {};
@@ -100,11 +108,11 @@ export function apply(ctx: Context) {
         {change !== null ? <ChangeView key={change} id={change} now={now} go={go} back={back} revision={data?.cursor ?? ""} /> : null}
         <div className={`${ROOT}-list`} hidden={change !== null}>
           <nav className={`${ROOT}-tabs`} aria-label="Delivery views">
-            {VIEWS.map(([id, label]) => <parts.PageLink key={id} className={`${ROOT}-tab`} to={{ view: id }} open={() => setView(id)} aria-current={id === view ? "page" : undefined}>
+            {VIEWS.map(([id, label]) => <parts.PageLink key={id} className={`${ROOT}-tab`} to={{ view: id }} open={() => { setAsked(undefined); setView(id); }} aria-current={id === view ? "page" : undefined}>
               {label}{count[id] === undefined ? null : <span className={`${ROOT}-count`}>{count[id]}</span>}</parts.PageLink>)}
           </nav>
           <div>
-            {data ? <Current data={data} now={now} go={go} /> : error ? null : <parts.Skeleton />}
+            {data ? <Current data={data} now={now} go={go} state={asked} /> : error ? null : <parts.Skeleton />}
           </div>
         </div>
       </div>

@@ -42,8 +42,8 @@ const countOf = (count: number) => `${count} ${count === 1 ? "change" : "changes
 export function createChangesView(rt: Runtime): SummaryView {
   const { React, ui, parts } = rt;
   const { useEffect, useRef, useState } = React;
-  // Opening a change unmounts this view: what was on screen is kept here for the way back.
-  const kept: { filter: Filter; text: string; list: List | null; opened: string | null } = { filter: "all", text: "", list: null, opened: null };
+  // Another tab unmounts this view: what was on screen is kept here for the way back.
+  const kept: { filter: Filter; text: string; list: List | null } = { filter: "all", text: "", list: null };
 
   /** One of an issue's changes. They share a title, so what differs leads. */
   function IssueChange({ change, now, go }: { change: ChangeRow; now: number; go: Go }) {
@@ -60,16 +60,17 @@ export function createChangesView(rt: Runtime): SummaryView {
     </parts.Row>;
   }
 
-  return function ChangesView({ data, now, go }) {
-    const [filter, setFilter] = useState<Filter>(kept.filter);
-    const [text, setText] = useState(kept.text);
-    const [q, setQ] = useState(() => searchOf(kept.text));
+  return function ChangesView({ data, now, go, state: asked }) {
+    const [filter, setFilter] = useState<Filter>(asked ?? kept.filter);
+    const [text, setText] = useState(asked ? "" : kept.text);
+    const [q, setQ] = useState(() => searchOf(text));
     const [list, setList] = useState<List | null>(kept.list);
     const [error, setError] = useState<{ key: string; message: string } | null>(null);
-    const [more, setMore] = useState<{ key: string; error: string | null } | null>(null);
     const [attempt, setAttempt] = useState(0);
     const root = useRef<HTMLDivElement>(null);
     const key = `${filter} ${q}`;
+    const [want, setWant] = useState({ key, pages: kept.list?.key === key ? kept.list.pages : 1 });
+    const pages = want.key === key ? want.pages : 1;
     const current = useRef(key);
     current.current = key;
     const turn = useRef({ sent: 0, shown: 0 });
@@ -80,33 +81,33 @@ export function createChangesView(rt: Runtime): SummaryView {
       // Only an answer for what is asked now, and later than the one shown, is drawn.
       const mine = ++turn.current.sent;
       const take = (apply: () => void) => { if (current.current === key && mine > turn.current.shown) { turn.current.shown = mine; apply(); } };
-      readChanges(rt.host, query).then((page) => take(() => {
-        setError(null);
-        setList((old) => old?.key === key && old.pages > 1 ? { ...old, changes: append(page.changes, old.changes) } : { key, changes: page.changes, nextBefore: page.nextBefore, pages: 1 });
-      }), (failure: unknown) => take(() => setError({ key, message: messageOf(failure) })));
-    }, [key, data.cursor, attempt]);
-    const focusRow = (index: number) => root.current?.querySelectorAll<HTMLElement>(`.${ROOT}-open`)[index]?.focus();
-    // Back from a change opened here: its row takes focus again, unless something else has it.
-    useEffect(() => {
-      const index = kept.list?.changes.findIndex((row) => row.changeId === kept.opened) ?? -1;
-      kept.opened = null;
-      if (index >= 0 && document.activeElement === document.body) focusRow(index);
-    }, []);
+      // Every page on screen is read again, so a change that moved is neither repeated, lost nor left with an old state.
+      const readAll = async (): Promise<List> => {
+        let page = await readChanges(rt.host, query), changes = page.changes;
+        for (let read = 1; read < pages && page.nextBefore; read += 1) {
+          page = await readChanges(rt.host, { ...query, before: page.nextBefore });
+          changes = append(changes, page.changes);
+        }
+        return { key, changes, nextBefore: page.nextBefore, pages };
+      };
+      readAll().then((next) => take(() => { setError(null); setList(next); }), (failure: unknown) => take(() => setError({ key, message: messageOf(failure) })));
+    }, [key, data.cursor, attempt, pages]);
 
     const shown = list?.key === key ? list : null, failure = error?.key === key ? error.message : null;
-    const loadingMore = more?.key === key && more.error === null;
+    // More was asked for than is shown: it is on its way, or its read failed.
+    const wantsMore = shown !== null && pages > shown.pages, loadingMore = wantsMore && failure === null;
+    const from = useRef<number | null>(null);
     const loadMore = () => {
       if (!shown?.nextBefore || loadingMore) return;
-      const from = shown.changes.length, before = shown.nextBefore;
-      setMore({ key, error: null });
-      readChanges(rt.host, { ...query, before }).then((page) => {
-        setMore((old) => old?.key === key ? null : old);
-        setList((old) => old?.key === key ? { key, changes: append(old.changes, page.changes), nextBefore: page.nextBefore, pages: old.pages + 1 } : old);
-        // The button goes with the last page, and would take focus with it.
-        if (!page.nextBefore && current.current === key) requestAnimationFrame(() => { if (document.activeElement === document.body) focusRow(from); });
-      }, (failed: unknown) => setMore((old) => old?.key === key ? { key, error: messageOf(failed) } : old));
+      from.current = shown.changes.length;
+      if (wantsMore) { setError(null); setAttempt((n) => n + 1); } else setWant({ key, pages: shown.pages + 1 });
     };
-    const open: Go = { ...go, change(id) { kept.opened = id; go.change(id); } };
+    // The button goes with the last page and would take focus with it: the first new row gets it.
+    useEffect(() => {
+      if (from.current === null || !shown || shown.changes.length <= from.current) return;
+      if (document.activeElement === document.body) root.current?.querySelectorAll<HTMLElement>(`.${ROOT}-open`)[from.current]?.focus();
+      from.current = null;
+    }, [list]);
     const known = data.sources.ledger.status === "ok";
     const total = STATES.reduce((sum, state) => sum + data.counts[state], 0);
     const search = { "aria-label": "Find changes", placeholder: "Issue, change id or sha", maxLength: 80, value: text };
@@ -119,14 +120,14 @@ export function createChangesView(rt: Runtime): SummaryView {
       <div className={`${C}-filters`} role="group" aria-label="Filter by state">{(["all", ...STATES] as const).map((id) =>
         <parts.Button key={id} chosen={id === filter} onClick={() => setFilter(id)}>{id === "all" ? "All" : STATE_LABEL[id]}{known ? <span className={`${ROOT}-count`}>{id === "all" ? total : data.counts[id]}</span> : null}</parts.Button>)}</div>
       <parts.SourceNote source={data.sources.ledger} what="The change ledger" now={now} />
-      {failure ? <div className={`${ROOT}-notice`} role="alert"><p>{failure === rt.store.snapshot().error ? "The changes couldn't be read." : failure}</p>{shown ? <p className={`${ROOT}-meta`}>The list below is from the last successful read and may be out of date.</p> : null}{retry}</div> : null}
+      {failure && !wantsMore ? <div className={`${ROOT}-notice`} role="alert"><p>{failure === rt.store.snapshot().error ? "The changes couldn't be read." : failure}</p>{shown ? <p className={`${ROOT}-meta`}>The list below is from the last successful read and may be out of date.</p> : null}{retry}</div> : null}
       {shown ? <div className={`${C}-list`}>
         <div className={`${ROOT}-meta ${C}-status`} role="status">{shown.changes.length ? `${shown.nextBefore ? `First ${countOf(shown.changes.length)}` : countOf(shown.changes.length)}${wanted}, most recently updated first` : ""}</div>
-        {issue ? <parts.Section title={issue[0].title ?? q} aside={<parts.IssueLink id={q} />}><parts.Group>{issue.map((row) => <IssueChange key={row.changeId} change={row} now={now} go={open} />)}</parts.Group></parts.Section>
-          : shown.changes.length ? <parts.Group>{shown.changes.map((row) => <parts.ChangeItem key={row.changeId} change={row} now={now} go={open} reason={false} />)}</parts.Group>
+        {issue ? <parts.Section title={issue[0].title ?? q} aside={<parts.IssueLink id={q} />}><parts.Group>{issue.map((row) => <IssueChange key={row.changeId} change={row} now={now} go={go} />)}</parts.Group></parts.Section>
+          : shown.changes.length ? <parts.Group>{shown.changes.map((row) => <parts.ChangeItem key={row.changeId} change={row} now={now} go={go} reason={false} />)}</parts.Group>
           : known ? <div className={`${ROOT}-group ${ROOT}-empty ${C}-none`} role="status"><p>{wanted ? `No changes${wanted}.` : "No changes are recorded yet."}</p>
             {q && filter !== "all" ? <parts.Button onClick={() => setFilter("all")}>Search every state</parts.Button> : q ? <parts.Button onClick={() => { setText(""); setQ(""); }}>Clear search</parts.Button> : null}</div> : null}
-        {shown.nextBefore ? <div className={`${C}-more`}><parts.Button onClick={loadMore}>{loadingMore ? "Loading…" : "Load more"}</parts.Button>{more?.key === key && more.error ? <p role="alert">{more.error}</p> : null}</div> : null}
+        {shown.nextBefore ? <div className={`${C}-more`}><parts.Button onClick={loadMore}>{loadingMore ? "Loading…" : "Load more"}</parts.Button>{wantsMore && failure ? <p role="alert">{failure}</p> : null}</div> : null}
       </div> : failure ? null : <parts.Skeleton rows={8} />}
     </div>;
   };

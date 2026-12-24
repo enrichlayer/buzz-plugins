@@ -26,8 +26,8 @@ None.
 
 ## Access it asks for
 
-- `host.commands`: `delivery` runs `enrichlayer-delivery` with no arguments and one JSON request on its input, at most
-  1 MB of output. The helper makes only `GET` requests to `/api/factory/delivery` on `cp.enrichlayer.com`, for one
+- `host.commands`: `delivery` runs `enrichlayer-delivery` with no arguments and one JSON request on its input (at most 8 KB),
+  and at most 1 MB of output. The helper makes only `GET` requests to `/api/factory/delivery` on `cp.enrichlayer.com`, for one
   repository (`vertical-int/tools`).
 
 The manifest asks for no network or file access. The plugin uses these Buzz services (`inject` in `src/index.tsx`):
@@ -58,7 +58,7 @@ repository:
 - `npm run build` builds `plugin.js`.
 - `npm run typecheck` checks the types, of the tests in `test/` too.
 - `npm test -- delivery` runs the tests in `test/`, which exercise the built `plugin.js`.
-- `python3 helpers/delivery/test_delivery.py` tests the helper without a network.
+- `npm test -- helpers/delivery` tests the helper without a network.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `src/contract.ts` is the shape of Control Panel's answers and is the same file as the one its routes use (el-lander,

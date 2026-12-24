@@ -13,7 +13,7 @@ export type GlyphName = "dot" | "check" | "cross" | "half" | "ring" | "commit" |
 
 /** Where the page is: a tab, or one change opened from it. */
 export type View = "commits" | "changes" | "queue" | "deploys";
-export type Go = Readonly<{ change(id: string): void; view(view: View): void }>;
+export type Go = Readonly<{ change(id: string): void; view(view: View, state?: ChangeState): void }>;
 
 export const STATE_GLYPH: Readonly<Record<ChangeState, readonly [GlyphName, Tone]>> = {
   working: ["ring", "neutral"], review: ["dot", "progress"], changes: ["cross", "danger"], approved: ["check", "success"],
@@ -106,5 +106,6 @@ export function createParts(React: ReactApi, ui: PluginUi | null) {
 export type Parts = ReturnType<typeof createParts>;
 export type Runtime = Readonly<{ React: ReactApi; ui: PluginUi | null; host: CommandHost; store: SummaryStore; parts: Parts }>;
 /** What every summary view gets. */
-export type ViewProps = Readonly<{ data: DeliverySummary; now: number; go: Go }>;
+/** `state`: the filter a link into Changes asks for. */
+export type ViewProps = Readonly<{ data: DeliverySummary; now: number; go: Go; state?: ChangeState | undefined }>;
 export type SummaryView = ComponentType<ViewProps>;

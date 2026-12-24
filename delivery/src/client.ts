@@ -9,22 +9,25 @@ export type CommandHost = Readonly<{ runCommand(id: string, input?: string): Pro
 
 const MESSAGES: Readonly<Record<string, string>> = {
   signin: "Your Control Panel sign-in has expired. Run “cloudflared access login cp.enrichlayer.com” in a terminal, then try again.",
+  cloudflared: "The Delivery helper needs cloudflared, which isn't installed on this computer.",
+  toolarge: "Control Panel sent more delivery data than Buzz can take.",
   forbidden: "Your account can't read delivery data. It is open to the engineering group in Control Panel.",
   missing: "Control Panel has no record of this.",
   version: "Control Panel sent a newer format. Update the Delivery plugin.",
   unreachable: "Couldn't reach Control Panel. Check your connection.",
   unavailable: "Control Panel couldn't read the delivery data.",
 };
-const HELPER_MISSING = "The Delivery helper isn't installed on this computer. Run your Tools setup, then try again.";
+/** Buzz answers null, without a reason, for a program that is missing, fails or runs past its 5 seconds. */
+const HELPER_SILENT = "The Delivery helper didn't answer. It may not be installed on this computer (the plugin's README says how), or it took too long.";
 
 /** What a read answered: data, or nothing new since the position sent. */
 type Reply<T> = Readonly<{ data: T } | { notModified: true }>;
 
 async function read<T>(host: CommandHost, request: object): Promise<Reply<T>> {
-  let raw: string | null;
-  try { raw = await host.runCommand("delivery", JSON.stringify(request)); } catch { throw new Error(HELPER_MISSING); }
+  const raw = await host.runCommand("delivery", JSON.stringify(request)).catch(() => null);
+  if (raw === null) throw new Error(HELPER_SILENT);
   let reply: unknown;
-  try { reply = JSON.parse(raw ?? ""); } catch { throw new Error(MESSAGES.unavailable); }
+  try { reply = JSON.parse(raw); } catch { throw new Error(MESSAGES.unavailable); }
   if (fieldOf(reply, "ok") !== true) {
     const code = fieldOf(reply, "error");
     throw new Error((typeof code === "string" && MESSAGES[code]) || MESSAGES.unavailable);
@@ -71,7 +74,8 @@ export function createSummaryStore(host: CommandHost, now: () => number = Date.n
     clearTimeout(timer);
     set({ reading: true });
     try {
-      const reply = await read<DeliverySummary>(host, { op: "summary", ...(state.data ? { cursor: state.data.cursor } : {}) });
+      // After a failure ask for everything: the position itself may be what was refused.
+      const reply = await read<DeliverySummary>(host, { op: "summary", ...(state.data && !state.error ? { cursor: state.data.cursor } : {}) });
       set({ reading: false, error: null, checkedAt: now(), ...("data" in reply ? { data: reply.data } : {}) });
     } catch (error) {
       set({ reading: false, error: error instanceof Error ? error.message : MESSAGES.unavailable });
