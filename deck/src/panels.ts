@@ -64,8 +64,7 @@ export function createPanels(rt: DeckRuntime, ui: DeckParts, threads: WorkThread
       section("Linked issues", list(state.issues), item => h(React.Fragment, null, h(IssueLink, { issue: item.id }), " · ", text(item.role), " ", text(item.title))),
       section("Timeline", list(state.events).slice().reverse(), event => h(React.Fragment, null, ago("", event.at), " ", event.text)),
       state.agent && h("details", null, h("summary", null, "Agent session and resume"), h("p", null, [state.agent.harness, state.agent.branch, state.agent.runtime?.name, state.agent.sessionId].filter(Boolean).join(" · ")),
-        model.resume && h("pre", { style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } }, model.resume)),
-      model.hosted && link(model.hosted, "Open original hosted dashboard"));
+        model.resume && h("pre", { style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } }, model.resume)));
   }
 
   function TaskDashboardPanel({ context, channelContext }: PanelProps): ReactElement {

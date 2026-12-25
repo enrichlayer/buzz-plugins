@@ -523,13 +523,12 @@ export type DashboardAnswer = { questionId: string; answer: string; question?: s
 /** A dashboard the thread can connect to (op list). */
 export type DashboardChoice = { id: string; source?: string; title?: string; project?: string; slug?: string };
 /** The task-dashboard helper's reply: the connected dashboard (its state, answers waiting for pickup, resume brief,
- * hosted page and offline export), the dashboards to choose from, or an error. */
+ * offline export), the dashboards to choose from, or an error. */
 export type DashboardModel = {
   id?: string;
   state?: DashboardState | null;
   pending?: { questionId: string; answer: string }[] | null;
   resume?: string;
-  hosted?: string;
   exportFile?: string;
   items?: DashboardChoice[];
   error?: string;

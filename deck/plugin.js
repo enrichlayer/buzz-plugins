@@ -15442,7 +15442,7 @@ function createPanels(rt, ui, threads) {
 		].filter(Boolean).join(" · ")), model.resume && h("pre", { style: {
 			whiteSpace: "pre-wrap",
 			overflowWrap: "anywhere"
-		} }, model.resume)), model.hosted && link(model.hosted, "Open original hosted dashboard"));
+		} }, model.resume)));
 	}
 	function TaskDashboardPanel({ context, channelContext }) {
 		const conn = useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot, ctx.relay.snapshot);

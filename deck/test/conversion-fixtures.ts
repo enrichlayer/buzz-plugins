@@ -304,7 +304,6 @@ export const channels = [
 export const dashboardModel = {
   id: "dash-1",
   resume: "claude --resume abc",
-  hosted: "https://dash.example.test/d/1",
   pending: [{ questionId: "q2", answer: "yes" }],
   state: {
     title: "Ship the deck conversion", context: "Typed plugin", overall: "auto", updatedAt: iso(5), note: "Halfway",
