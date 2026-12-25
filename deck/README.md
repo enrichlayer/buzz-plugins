@@ -65,7 +65,8 @@ The manifest asks for no network access. It asks to run these programs on this m
 - `el-deck`, for one-shot commands: worktree scans and cleanup, workflows, Workbench sessions and the utilities.
 - `el-workbench`, for the Convergence view's event-log operations.
 - `enrichlayer-buzz-dashboard`, for task dashboards: the Task dashboards view reads the local ones again every minute
-  while it is open, and the hosted ones when you open it or choose Refresh.
+  while it is open, and the hosted ones when you open it or choose Refresh. Install it from this plugin's repository
+  with `sh helpers/task-dashboard/install.sh`. It runs the dashboard script of the managed Tools release.
 - `enrichlayer-factory-workspace-timeline`, for a Factory sync alert's timeline.
 - `enrichlayer-agent-work`, for Factory workspaces and Fleet's sessions: a helper with a fixed set of operations that
   runs `el-git factory workspace`, `el-claude tabs` and `rex`. Install it from this plugin's repository with
