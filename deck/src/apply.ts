@@ -6,6 +6,7 @@ import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { AGENT_WORK_CSS } from "./agent-work-styles";
 import { createDeckController } from "./controller";
 import { DASHBOARDS_CSS } from "./dashboard-styles";
+import { INBOX_CSS } from "./inbox-styles";
 import { createFactoryNotice } from "./factory-notices";
 import { inFactoryCommunity, parseFactoryNotice } from "./factory";
 import type { HostContext, RouteParams } from "./host";
@@ -20,6 +21,7 @@ import type { DeckRuntime } from "./runtime";
 import { embeddedBoundary, labelledCreateElement } from "./runtime";
 import { DECK_CSS, PAGE_RULES_CSS } from "./styles";
 import { createTaskDashboards } from "./view-dashboards";
+import { createDecisionInbox } from "./view-inbox";
 import { createOperatorViews } from "./views";
 import { operatorRoute, unboundWorkbenchId, workbenchRoute } from "./work";
 import { createWorkHome } from "./work-home";
@@ -35,7 +37,7 @@ export function apply(ctx: HostContext): void {
   const h = labelledCreateElement(React);
   // One stylesheet for the plugin, removed with it: the Operator's styles, then the shared component styles.
   const sheet = document.createElement("style");
-  sheet.textContent = DECK_CSS + BUZZ_COMPONENT_CSS + PAGE_RULES_CSS + DASHBOARDS_CSS + AGENT_WORK_CSS;
+  sheet.textContent = DECK_CSS + BUZZ_COMPONENT_CSS + PAGE_RULES_CSS + DASHBOARDS_CSS + INBOX_CSS + AGENT_WORK_CSS;
   document.head.appendChild(sheet);
   ctx.effect?.(() => () => sheet.remove());
   const host = ctx.host;
@@ -45,7 +47,8 @@ export function apply(ctx: HostContext): void {
   const ui = createParts(rt);
   const threads = createWorkThreads(rt, ui);
   const panels = createPanels(rt, ui, threads);
-  const DeckPage = createDeckPage(rt, ui, createOperatorViews(rt, ui, createMarkdown(rt), threads), createWorkHome(rt, threads), threads, createTaskDashboards(rt, ui, threads, panels));
+  const { DecisionInbox, InboxBadge } = createDecisionInbox(rt, ui);
+  const DeckPage = createDeckPage(rt, ui, createOperatorViews(rt, ui, createMarkdown(rt), threads), createWorkHome(rt, threads), threads, createTaskDashboards(rt, ui, threads, panels), DecisionInbox);
   const { TaskDashboardPanel, WorkbenchPanel, WorkbenchLauncher } = panels;
   const { WorkThreadLinkPage } = threads;
   const FactoryNotice = createFactoryNotice(rt);
@@ -53,7 +56,7 @@ export function apply(ctx: HostContext): void {
   ctx.conversation?.registerMessage?.({ id: "factory-activity", title: "Factory activity",
     matches: message => inFactoryCommunity(ctx.relay?.snapshot?.()) && Boolean(parseFactoryNotice(message)), component: FactoryNotice });
   // Buzz hands route data as any JSON value; operatorRoute, workbenchRoute and unboundWorkbenchId check its fields.
-  ctx.pages.register({ id: "operator", title: "Operator", icon: PAGE_ICON, primary: true, route: { version: 1, validate: operatorRoute as (params: JsonValue) => boolean }, component: DeckPage });
+  ctx.pages.register({ id: "operator", title: "Operator", icon: PAGE_ICON, primary: true, badge: InboxBadge, route: { version: 1, validate: operatorRoute as (params: JsonValue) => boolean }, component: DeckPage });
   // Not primary, so it has no navigation slot; Buzz page search can still list it, where it shows the
   // work-thread index. It exists so posted session links still open their thread.
   ctx.pages.register({ id: "workbench", title: "Work thread", icon: PAGE_ICON,

@@ -56,7 +56,7 @@ const STATUSES: readonly string[] = ["on-track", "at-risk", "blocked", "done"] s
 export class OutdatedHelper extends Error {}
 
 /** One request to the task-dashboard helper without a thread. */
-async function request(host: Host, input: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<unknown> {
+export async function dashboardHelper(host: Host, input: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<unknown> {
   try {
     const output = await runDeckProcess(host, [], { processId: "task-dashboard", input: JSON.stringify(input) + "\n", signal, timeoutMs: READ_TIMEOUT_MS, maxOutputLength: 2_097_152 });
     return JSON.parse(output);
@@ -70,7 +70,7 @@ async function request(host: Host, input: Readonly<Record<string, unknown>>, sig
 
 export async function readOverview(host: Host, source: DashboardSource, signal: AbortSignal): Promise<DashboardOverview> {
   // The helper's { source, rows, unreadable }: its rows are used only when they are a list.
-  const reply = await request(host, { op: "overview", source }, signal) as Partial<DashboardOverview> | null;
+  const reply = await dashboardHelper(host, { op: "overview", source }, signal) as Partial<DashboardOverview> | null;
   if (!Array.isArray(reply?.rows)) throw new Error("The dashboard helper's reply has no dashboards list.");
   return { rows: reply.rows, unreadable: reply.unreadable ?? 0 };
 }
@@ -78,7 +78,7 @@ export async function readOverview(host: Host, source: DashboardSource, signal: 
 /** Reads one dashboard, or sends answers to its agent (op answer) and reads it back. */
 export async function openDashboard(host: Host, row: DashboardRow, body: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<OpenDashboard> {
   const { source, slug, id } = row;
-  const reply = await request(host, { ...body, source, slug, id }, signal) as OpenDashboard | null;
+  const reply = await dashboardHelper(host, { ...body, source, slug, id }, signal) as OpenDashboard | null;
   if (reply?.error) throw new Error(reply.error);
   if (reply?.id !== id || !reply.state) throw new Error("The dashboard helper answered for another dashboard.");
   return reply;

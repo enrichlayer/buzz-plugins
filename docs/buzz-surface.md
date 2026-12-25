@@ -144,7 +144,7 @@ navigation conversation`; standups `react conversation pages relay navigation ho
 | conversation | `registerInline`, `registerLink`, `registerLinkPreview` | inline: linear; link: enrich unfurl; preview: review unfurl | `service.tsx:131`, `:133`, `:136` |
 | conversation | `publish` | linear | `service.tsx:160` |
 | conversation | `ui.Markdown`, `ui.SmallCard`, `ui.Workspace` | Markdown: standups; SmallCard: unfurl; Workspace: alerts linear standups | `service.tsx:176`, `:198`, `:209` (Workspace is optional) |
-| pages | `register`; `snapshot`, `subscribe` | register: alerts deck enrich hub linear provision review standups; snapshot/subscribe: deck | `src/features/pages/service.ts:163`, `:93`, `:94`, provided :205 |
+| pages | `register` (with `badge`: deck); `snapshot`, `subscribe` | register: alerts deck enrich hub linear provision review standups; snapshot/subscribe: deck | `src/features/pages/service.ts:163`, `:93`, `:94`, provided :205 |
 | panels | `register`, `resolve`, `subscribe`, `requestOpen`, `ui.Workspace` | register: coding deck enrich linear; requestOpen: deck enrich linear review standups; resolve: deck review; subscribe: deck; ui: enrich linear | `src/features/panels/service.ts:188`, `:189`, `:191`, `:194`, `:183`, provided :217 |
 | navigation | `open`, `snapshot` | open: alerts coding deck hub linear provision standups; snapshot: enrich | `src/features/navigation/controller.ts:93`, `:91`; provided `src/features/navigation/service.ts:94` |
 | host | `request` | deck enrich hub linear review unfurl | `src/features/host/service.ts:409`, provided :582 |

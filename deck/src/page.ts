@@ -93,7 +93,7 @@ const matchesAction = (id: string, pattern: string) => pattern.endsWith("*") ? i
 type RuntimeHealthProps = { attempt: number; setup: boolean; problem: string | null | undefined; lastReadAt: number | null };
 
 /** The Operator page. */
-export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorViews, WorkHome: WorkHomeView, threads: WorkThreads, TaskDashboards: (props: { linked: string | null; entry: string | undefined }) => ReactElement) {
+export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorViews, WorkHome: WorkHomeView, threads: WorkThreads, TaskDashboards: (props: { linked: string | null; entry: string | undefined }) => ReactElement, DecisionInbox: () => ReactElement) {
   const { ctx, host, controller, React, h } = rt;
   const { useCallback, useEffect, useRef, useState, useSyncExternalStore } = React;
   const { PluginPageLink, Status, Notice, Output } = ui;
@@ -517,6 +517,7 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
         h("span", null, workSource.id), h("button", { type: "button", onClick: () => setWorkSource(null) }, topic === "workflows" ? "Show all runs" : "Show all tasks")),
       topic === "work-threads" ? h("section", { className: "el-deck-work-threads", "aria-label": "Work threads" }, h(WorkThreadIndex, null)) : null,
       topic === "task-dashboards" ? h(TaskDashboards, { linked: routeDashboard, entry: navigation?.entryId }) : null,
+      topic === "decision-inbox" ? h(DecisionInbox, null) : null,
       tourReturn && topic !== "setup-wizard" ? h("button", { type: "button", onClick: () => chooseTopic("setup-wizard", null, true) }, "Return to setup tour") : null,
       definition.projectAction ? h("form", { className: "el-deck-toolbar", onSubmit: (event) => {
         event.preventDefault();

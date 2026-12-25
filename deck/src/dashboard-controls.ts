@@ -37,6 +37,9 @@ export function createDashboardControls({ ctx, h }: DeckRuntime, { Status, Notic
     if (ui.Input) return h(ui.Input, { value, onValueChange, "aria-label": label, placeholder });
     return h("input", { type: "search", "aria-label": label, placeholder, value, onChange: (event: FieldChangeEvent<HTMLInputElement>) => onValueChange(event.target.value) });
   };
+  const TextField = ({ value, onValueChange, label, placeholder }: SearchFieldProps) => ui.Input
+    ? h(ui.Input, { value, onValueChange, "aria-label": label, placeholder })
+    : h("input", { type: "text", "aria-label": label, placeholder, value, onChange: (event: FieldChangeEvent<HTMLInputElement>) => onValueChange(event.target.value) });
   const Tabs = ({ items, value, onValueChange, label }: TabsProps) => ui.Tabs
     ? h(ui.Tabs, { items, value, onValueChange, label, variant: "segmented", size: "sm" })
     : h("div", { role: "group", "aria-label": label, className: "el-deck-tabs" }, items.map(item =>
@@ -45,5 +48,5 @@ export function createDashboardControls({ ctx, h }: DeckRuntime, { Status, Notic
     h(Button, { className: "el-dashboards-row", onClick }, h("span", null, title, h("span", { className: "el-deck-meta" }, subtitle)), trailing));
   const Rows = ui.SettingsGroup ?? (({ children }: { children?: ReactNode }) => h("div", { className: "el-dashboards-rows" }, children));
   const EmptyState = ui.EmptyState ?? (({ title, description, action }: EmptyStateProps) => h(Notice, { title }, h("p", null, description), action));
-  return { Badge, Button, EmptyState, Row, Rows, SearchField, Tabs };
+  return { Badge, Button, EmptyState, Row, Rows, SearchField, Tabs, TextField };
 }

@@ -317,8 +317,8 @@ const EXPORTS = ["TOPIC_GROUPS", "VERSION", "WORKBENCH_PANEL_TARGET", "apply", "
   "relativeTime", "resetCountdown", "runDeckProcess", "usageAccounts", "workConversations", "workbenchArgs", "workflowArgs"];
 const PAGE_ICON_SHA256 = "f7f65a43c87cff868adb0d02b61dccc711eb8ac5e1398903cd20678836a134f2";
 // DECK_CSS and the shared component styles scoped to [data-el-deck] (src/standard.json, buzzComponentsRoot), then the
-// Task dashboards, Factory workspaces and Fleet session styles.
-const STYLESHEET_SHA256 = "c76bcc41b24607fc337ffcd9f750cd8e60bb91b90e02a82f696f46df65a5bc40";
+// Task dashboards, Decision inbox, Factory workspaces and Fleet session styles.
+const STYLESHEET_SHA256 = "5f581c6818c4d3fd5a88db2caeac30e4008a7aa98664153ce13989c5838910c7";
 
 test("plugin.js exports exactly the names it always has, with the same constants", () => {
   assert.deepEqual(Object.keys(deck).sort(), EXPORTS);
@@ -326,7 +326,7 @@ test("plugin.js exports exactly the names it always has, with the same constants
   assert.deepEqual(deck.inject, ["react", "pages", "panels", "host", "navigation", "relay", "conversation"]);
   assert.equal(deck.WORKBENCH_PANEL_TARGET, "enrichlayer.deck:workbench");
   assert.deepEqual(deck.TOPIC_GROUPS, [
-    { title: "Operations", ids: ["work", "work-threads", "task-dashboards", "dispatch", "fleet", "factory-workspaces", "usage", "presence", "workbench"] },
+    { title: "Operations", ids: ["work", "work-threads", "decision-inbox", "task-dashboards", "dispatch", "fleet", "factory-workspaces", "usage", "presence", "workbench"] },
     { title: "Delivery", ids: ["mrs", "pipelines", "checks", "workflows", "visual-evidence"] },
     { title: "Diagnostics", ids: ["notifications", "agent-graph", "convergence-graph", "factory-durability", "sync"] },
     { title: "Setup & maintenance", ids: ["setup-health", "setup-wizard", "hygiene", "catalog", "utilities"] },
@@ -339,7 +339,7 @@ test("apply registers two pages, two panels, one message renderer and one styles
   assert.deepEqual([...h.read].sort(), ["conversation", "effect", "host", "pages", "panels", "react", "reflect", "relay"]);
   assert.equal(h.calls.length, 0, "apply starts no process and runs no host command");
   assert.deepEqual(h.registered.pages.map((page) => Object.keys(page)), [
-    ["id", "title", "icon", "primary", "route", "component"], ["id", "title", "icon", "route", "component"]]);
+    ["id", "title", "icon", "primary", "badge", "route", "component"], ["id", "title", "icon", "route", "component"]]);
   const [operatorPage, workbenchPage] = h.registered.pages;
   assert.deepEqual([operatorPage.id, operatorPage.title, operatorPage.primary, operatorPage.route.version], ["operator", "Operator", true, 1]);
   assert.deepEqual([workbenchPage.id, workbenchPage.title, workbenchPage.route.version], ["workbench", "Work thread", 1]);

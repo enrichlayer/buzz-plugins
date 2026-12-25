@@ -38,7 +38,7 @@ export function workConversations(snapshot: ActivitySnapshot | null | undefined)
   return [...byThread.values()].sort((a, b) => b.at - a.at);
 }
 /** The views a link can open. */
-const LINKED_TOPICS = ["setup-health", "setup-wizard", "task-dashboards", "fleet", "factory-workspaces"];
+const LINKED_TOPICS = ["setup-health", "setup-wizard", "task-dashboards", "decision-inbox", "fleet", "factory-workspaces"];
 /** Whether route data opens one of those views: Setup health with a finding, or Task dashboards with a dashboard. */
 export function operatorRoute(params: RouteParams | null | undefined): params is RouteParams {
   if (!params || !isOneOf(LINKED_TOPICS, params.topic)) return false;

@@ -6,7 +6,7 @@ Operator shows the state of Enrich Layer's agent work in Buzz and runs the revie
 reads everything through programs installed on this machine: the el-deck daemon (through its Operator bridge), the
 el-deck command line and a few helpers. It adds:
 
-- the Operator page, with views in four groups: Operations (Work, Work threads, Task dashboards, Dispatch, Fleet,
+- the Operator page, with views in four groups: Operations (Work, Work threads, Decision inbox, Task dashboards, Dispatch, Fleet,
   Factory workspaces, Usage & limits, Team agents, Local evidence sessions), Delivery (Merge requests, Pipelines, Checks, Workflows, Visual evidence),
   Diagnostics (Notifications, Agent graph, Convergence, Factory durability, Sync) and Setup & maintenance (Setup
   health, Setup wizard, Hygiene, Catalog, Utilities);
@@ -27,6 +27,13 @@ source last observed it, and whether that is current, stale or unavailable. Use 
   you or stuck. Choose one to read its steps, questions, deliverables and timeline and to answer its agent; a dashboard
   connected to a thread offers Open its thread. If a source cannot be read, the view says which and why. It needs a
   managed Tools version whose dashboard helper can list dashboards, and says so when yours is older.
+- Decision inbox lists every question and loose end that waits on a person, from the team's owner queue (`el-bot
+  owner-queue` in Tools): what each one unblocks, how long it has waited, who has it and when it counts as closed. With
+  a row focused, Enter accepts its recommendation and a letter picks that option; the answer goes back to the tab that
+  asked, and the view says whether it arrived. A row can also be answered in words, handed over, dropped or closed, and
+  rows alike can be selected and closed together. Since you last looked lists what changed until you mark it seen. The
+  Operator page shows how many rows need you once the inbox has been read. It needs a managed Tools version whose
+  dashboard helper can read the queue, and says so when yours is older or when this machine cannot read the queue.
   A link opens the view, or one dashboard in it:
   `buzz://plugin?id=enrichlayer.deck&page=operator&route.topic=task-dashboards&route.dashboard=<name>`. The old
   Workbench pages use these links.
@@ -66,7 +73,8 @@ The manifest asks for no network access. It asks to run these programs on this m
 - `el-workbench`, for the Convergence view's event-log operations.
 - `enrichlayer-buzz-dashboard`, for task dashboards: the Task dashboards view reads the local ones again every minute
   while it is open, and the hosted ones when you open it or choose Refresh. Install it from this plugin's repository
-  with `sh helpers/task-dashboard/install.sh`. It runs the dashboard script of the managed Tools release.
+  with `sh helpers/task-dashboard/install.sh`. It runs the dashboard script of the managed Tools release. The Decision
+  inbox reads and changes the owner queue through the same helper, again every minute while it is open.
 - `enrichlayer-factory-workspace-timeline`, for a Factory sync alert's timeline.
 - `enrichlayer-agent-work`, for Factory workspaces and Fleet's sessions: a helper with a fixed set of operations that
   runs `el-git factory workspace`, `el-claude tabs` and `rex`. Install it from this plugin's repository with
@@ -88,7 +96,7 @@ The plugin uses these Buzz services (`inject` in `src/index.ts`):
 - `host`: to run the programs above.
 - `navigation`: to open threads, channels, Linear issues, reviews and EL Hub.
 - `relay`: to read your channels, threads, profiles and agent activity.
-- `ui`, when Buzz has it: Buzz's own buttons, badges, tabs, search field and lists in the Task dashboards view, and its
+- `ui`, when Buzz has it: Buzz's own buttons, badges, tabs, search field and lists in the Task dashboards and Decision inbox views, and its
   choice lists elsewhere; without it, plain ones.
 - `conversation`: to draw Factory notices in a conversation (no Factory channel is trusted in this build).
 
