@@ -123,7 +123,7 @@ test("open rows come in the helper's order with what each unblocks, how long it 
   const { view, requests, badge, validate } = await open(t, queue());
   assert.deepEqual(requests, [{ op: "owner-queue-list", viewer: F.VIEWER }]);
   assert.deepEqual(texts(view(), "[data-inbox-row] h3"), ["Question q1", "Stale branch one", "Stale branch two"]);
-  assert.equal(texts(view(), "[role=status]")[0], "2 decisions waiting on you · 1 going ahead on a recommendation · oldest waiting 2d");
+  assert.equal(texts(view(), "[role=status]")[0], "2 decisions waiting on you · 1 going ahead provisionally · oldest waiting 2d");
   assert.equal(texts(view(), "[data-inbox-row='q1'] .el-inbox-title .el-inbox-facts")[0], "unblocks 2 things · waiting 2d · DEV-1 · with Yury · from tab abc123");
   assert.match(view().querySelector("[data-inbox-row='q1']")?.textContent ?? "", /Closed when: An option is chosen/);
   assert.equal(badge(), "2", "the Operator page shows how many rows need a person");
@@ -140,6 +140,17 @@ test("Enter accepts the recommendation, a letter picks that option, and the answ
   assert.deepEqual(acts().at(-1), { viewer: F.VIEWER, action: "answer", keys: ["q1"], option: "B" });
   await key("loose-1", "Enter");
   assert.equal(acts().length, 2, "a row without a recommendation takes no Enter");
+});
+
+test("a provisional row shows its answer, Enter confirms it, and a letter sends that exact option", async t => {
+  const rows = [row("p1", { state: "provisional", answer: "B: Remove it" })];
+  const { key, acts, view, card } = await open(t, queue(undefined, { ...SNAPSHOT, rows, counts: { "needs-you": 0, provisional: 1 } }));
+  assert.match(card("p1").textContent ?? "", /Provisional answer: B: Remove it/);
+  await key("p1", "Enter");
+  assert.deepEqual(acts(), [{ viewer: F.VIEWER, action: "accept", keys: ["p1"] }]);
+  assert.match(view().textContent ?? "", /Confirmed “Question p1”: B: Remove it/);
+  await key("p1", "a");
+  assert.deepEqual(acts().at(-1), { viewer: F.VIEWER, action: "answer", keys: ["p1"], option: "A" }, "the recommended letter is sent as itself, never as a bare accept");
 });
 
 test("an answer that could not reach its tab says so, and a refusal shows its reason", async t => {

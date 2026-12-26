@@ -88,11 +88,11 @@ export function createDecisionInbox(rt: DeckRuntime, ui: DeckParts) {
         h("span", { className: "el-inbox-badges" }, h(Badge, null, KIND_LABEL[row.kind] ?? row.kind), h(Badge, { tone: STATE_TONE[row.state] ?? "neutral" }, STATE_LABEL[row.state] ?? row.state))),
       current && h("div", { className: "el-inbox-body" },
         row.context && h("p", { className: "el-inbox-context" }, row.context),
-        !open && row.answer && h("p", null, h("strong", null, "Answer: "), row.answer,
+        (!open || row.state === "provisional") && row.answer && h("p", null, h("strong", null, row.state === "provisional" ? "Provisional answer: " : "Answer: "), row.answer,
           h("span", { className: "el-inbox-facts" }, row.deliveredAt ? ` · reached its tab ${relativeTime(row.deliveredAt, now)}` : row.deliveryDetail ? ` · not delivered: ${row.deliveryDetail}` : "")),
         open && options.length > 0 && h("div", { className: "el-inbox-options", role: "group", "aria-label": "Options" }, options.map(option =>
           h(Button, { key: option.letter, disabled: busy, variant: option === recommended ? "prominent" : "subtle",
-            onClick: () => onAct(option === recommended ? { action: "accept", keys: [row.itemKey] } : { action: "answer", keys: [row.itemKey], option: option.letter }, `Answered “${row.title}” with ${option.letter}`) },
+            onClick: () => onAct(option === recommended && row.state !== "provisional" ? { action: "accept", keys: [row.itemKey] } : { action: "answer", keys: [row.itemKey], option: option.letter }, `Answered “${row.title}” with ${option.letter}`) },
             h("span", { className: "el-inbox-letter" }, option.letter), " ", option.label, option === recommended && h("span", { className: "el-inbox-recommended" }, " · recommended")))),
         open && options.some(option => option.detail) && h("dl", { className: "el-inbox-details" }, options.filter(option => option.detail).map(option =>
           h(React.Fragment, { key: option.letter }, h("dt", null, option.letter), h("dd", null, option.detail)))),
@@ -189,9 +189,11 @@ export function createDecisionInbox(rt: DeckRuntime, ui: DeckParts) {
       if (busy || !isOpen(row)) return;
       if (event.key === " ") { event.preventDefault(); select(row, "one"); return; }
       const recommended = recommendedOption(row);
+      // A bare accept confirms a provisional row's own answer, which need not be the recommendation.
+      if (event.key === "Enter" && row.state === "provisional") { event.preventDefault(); void act({ action: "accept", keys: [row.itemKey] }, `Confirmed “${row.title}”${row.answer ? `: ${row.answer}` : ""}`); return; }
       if (event.key === "Enter" && recommended) { event.preventDefault(); void act({ action: "accept", keys: [row.itemKey] }, `Answered “${row.title}” with ${recommended.letter}`); return; }
       const option = event.key.length === 1 ? list(row.options).find(candidate => candidate.letter.toLowerCase() === event.key.toLowerCase()) : undefined;
-      if (option) { event.preventDefault(); void act(option === recommended ? { action: "accept", keys: [row.itemKey] } : { action: "answer", keys: [row.itemKey], option: option.letter }, `Answered “${row.title}” with ${option.letter}`); }
+      if (option) { event.preventDefault(); void act(option === recommended && row.state !== "provisional" ? { action: "accept", keys: [row.itemKey] } : { action: "answer", keys: [row.itemKey], option: option.letter }, `Answered “${row.title}” with ${option.letter}`); }
     }
 
     if (error instanceof OutdatedHelper) return h("div", { className: "el-inbox" }, h(EmptyState, { title: "Managed Tools needs updating",
@@ -205,7 +207,7 @@ export function createDecisionInbox(rt: DeckRuntime, ui: DeckParts) {
     const chosen = rows.filter(row => selected.has(row.itemKey));
 
     return h("div", { className: "el-inbox", ref: root, onKeyDown },
-      snapshot && h("p", { role: "status" }, [`${count(needsYou, "decision")} waiting on you`, provisional > 0 && `${provisional.toLocaleString()} going ahead on a recommendation`,
+      snapshot && h("p", { role: "status" }, [`${count(needsYou, "decision")} waiting on you`, provisional > 0 && `${provisional.toLocaleString()} going ahead provisionally`,
         oldest && `oldest waiting ${waited(oldest, now)}`].filter(Boolean).join(" · ")),
       !snapshot && loading && h("p", { role: "status" }, "Reading the queue…"),
       error && h(Notice, { title: error instanceof QueueUnreadable ? "The decision queue could not be read from this machine" : "The decision queue could not be read", tone: "warning" },
@@ -231,7 +233,7 @@ export function createDecisionInbox(rt: DeckRuntime, ui: DeckParts) {
       snapshot && !rows.some(isOpen) && filter !== "settled" && h(EmptyState, { title: "Nothing is waiting on you",
         description: "Questions and loose ends from every agent tab appear here, each with a recommendation and what answering it unblocks." }),
       snapshot && rows.some(isOpen) && !shown.length && h("p", { role: "status" }, "No rows match."),
-      shown.length > 0 && h("p", { className: "el-inbox-facts el-inbox-keys" }, "Enter accepts the recommendation · a letter picks that option · Space selects · ↑ ↓ move"),
+      shown.length > 0 && h("p", { className: "el-inbox-facts el-inbox-keys" }, "Enter accepts the recommendation, or confirms a provisional answer · a letter picks that option · Space selects · ↑ ↓ move"),
       shown.length > 0 && h("div", { className: "el-inbox-list", role: "list" }, shown.map(row => h("div", { role: "listitem", key: row.itemKey },
         h(Card, { row, now, busy, current: row === current, selected: selected.has(row.itemKey), similar: similarRows(row, rows).length,
           onCurrent: () => setCurrentKey(row.itemKey), onAct: (request, done) => void act(request, done), onSelect: keys => select(row, keys) })))));

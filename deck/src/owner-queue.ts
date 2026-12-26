@@ -59,7 +59,7 @@ export const KIND_LABEL: Readonly<Record<QueueKind, string>> = {
   question: "Question", "open-item": "Loose end", "waiting-tab": "Waiting tab", "held-change": "Held change", "hand-action": "By hand",
 };
 export const STATE_LABEL: Readonly<Record<QueueState, string>> = {
-  "needs-you": "Needs you", provisional: "Going with the recommendation", answered: "Answered", withdrawn: "Withdrawn", closed: "Closed",
+  "needs-you": "Needs you", provisional: "Going ahead provisionally", answered: "Answered", withdrawn: "Withdrawn", closed: "Closed",
 };
 
 /** A reply the helper refused: its reason, or that it gave none. */
@@ -118,7 +118,7 @@ export function matchesQueueRow(row: QueueRow, query: string): boolean {
 /** What an event did, as a sentence fragment after the row's title. */
 export function eventText(event: QueueEvent): string {
   const known: Readonly<Record<string, string>> = {
-    added: "was added", answered: "was answered", provisional: "went ahead on its recommendation", delegated: "was handed over", dropped: "was dropped",
+    added: "was added", answered: "was answered", provisional: "went ahead on a provisional answer", delegated: "was handed over", dropped: "was dropped",
     closed: "was closed", reopened: "was reopened", withdrawn: "was withdrawn", delivered: "reached its tab", "delivery-refused": "could not reach its tab",
   };
   return `${known[event.event] ?? event.event}${event.actor ? ` by ${event.actor}` : ""}`;

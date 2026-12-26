@@ -16596,7 +16596,7 @@ var KIND_LABEL = {
 };
 var STATE_LABEL = {
 	"needs-you": "Needs you",
-	provisional: "Going with the recommendation",
+	provisional: "Going ahead provisionally",
 	answered: "Answered",
 	withdrawn: "Withdrawn",
 	closed: "Closed"
@@ -16676,7 +16676,7 @@ function eventText(event) {
 	return `${{
 		added: "was added",
 		answered: "was answered",
-		provisional: "went ahead on its recommendation",
+		provisional: "went ahead on a provisional answer",
 		delegated: "was handed over",
 		dropped: "was dropped",
 		closed: "was closed",
@@ -16801,7 +16801,7 @@ function createDecisionInbox(rt, ui) {
 			tabIndex: current ? 0 : -1,
 			"aria-label": row.title,
 			onFocus: onCurrent
-		}, h("header", { className: "el-inbox-head" }, h("div", { className: "el-inbox-title" }, h("h3", null, row.title), h("p", { className: "el-inbox-facts" }, queueFacts(row, now))), h("span", { className: "el-inbox-badges" }, h(Badge, null, KIND_LABEL[row.kind] ?? row.kind), h(Badge, { tone: STATE_TONE[row.state] ?? "neutral" }, STATE_LABEL[row.state] ?? row.state))), current && h("div", { className: "el-inbox-body" }, row.context && h("p", { className: "el-inbox-context" }, row.context), !open && row.answer && h("p", null, h("strong", null, "Answer: "), row.answer, h("span", { className: "el-inbox-facts" }, row.deliveredAt ? ` · reached its tab ${relativeTime(row.deliveredAt, now)}` : row.deliveryDetail ? ` · not delivered: ${row.deliveryDetail}` : "")), open && options.length > 0 && h("div", {
+		}, h("header", { className: "el-inbox-head" }, h("div", { className: "el-inbox-title" }, h("h3", null, row.title), h("p", { className: "el-inbox-facts" }, queueFacts(row, now))), h("span", { className: "el-inbox-badges" }, h(Badge, null, KIND_LABEL[row.kind] ?? row.kind), h(Badge, { tone: STATE_TONE[row.state] ?? "neutral" }, STATE_LABEL[row.state] ?? row.state))), current && h("div", { className: "el-inbox-body" }, row.context && h("p", { className: "el-inbox-context" }, row.context), (!open || row.state === "provisional") && row.answer && h("p", null, h("strong", null, row.state === "provisional" ? "Provisional answer: " : "Answer: "), row.answer, h("span", { className: "el-inbox-facts" }, row.deliveredAt ? ` · reached its tab ${relativeTime(row.deliveredAt, now)}` : row.deliveryDetail ? ` · not delivered: ${row.deliveryDetail}` : "")), open && options.length > 0 && h("div", {
 			className: "el-inbox-options",
 			role: "group",
 			"aria-label": "Options"
@@ -16809,7 +16809,7 @@ function createDecisionInbox(rt, ui) {
 			key: option.letter,
 			disabled: busy,
 			variant: option === recommended ? "prominent" : "subtle",
-			onClick: () => onAct(option === recommended ? {
+			onClick: () => onAct(option === recommended && row.state !== "provisional" ? {
 				action: "accept",
 				keys: [row.itemKey]
 			} : {
@@ -16983,6 +16983,14 @@ function createDecisionInbox(rt, ui) {
 				return;
 			}
 			const recommended = recommendedOption(row);
+			if (event.key === "Enter" && row.state === "provisional") {
+				event.preventDefault();
+				act({
+					action: "accept",
+					keys: [row.itemKey]
+				}, `Confirmed “${row.title}”${row.answer ? `: ${row.answer}` : ""}`);
+				return;
+			}
 			if (event.key === "Enter" && recommended) {
 				event.preventDefault();
 				act({
@@ -16994,7 +17002,7 @@ function createDecisionInbox(rt, ui) {
 			const option = event.key.length === 1 ? list(row.options).find((candidate) => candidate.letter.toLowerCase() === event.key.toLowerCase()) : void 0;
 			if (option) {
 				event.preventDefault();
-				act(option === recommended ? {
+				act(option === recommended && row.state !== "provisional" ? {
 					action: "accept",
 					keys: [row.itemKey]
 				} : {
@@ -17020,7 +17028,7 @@ function createDecisionInbox(rt, ui) {
 			onKeyDown
 		}, snapshot && h("p", { role: "status" }, [
 			`${count(needsYou, "decision")} waiting on you`,
-			provisional > 0 && `${provisional.toLocaleString()} going ahead on a recommendation`,
+			provisional > 0 && `${provisional.toLocaleString()} going ahead provisionally`,
 			oldest && `oldest waiting ${waited(oldest, now)}`
 		].filter(Boolean).join(" · ")), !snapshot && loading && h("p", { role: "status" }, "Reading the queue…"), error && h(Notice, {
 			title: error instanceof QueueUnreadable ? "The decision queue could not be read from this machine" : "The decision queue could not be read",
@@ -17082,7 +17090,7 @@ function createDecisionInbox(rt, ui) {
 		}, "Clear selection")), snapshot && !rows.some(isOpen) && filter !== "settled" && h(EmptyState, {
 			title: "Nothing is waiting on you",
 			description: "Questions and loose ends from every agent tab appear here, each with a recommendation and what answering it unblocks."
-		}), snapshot && rows.some(isOpen) && !shown.length && h("p", { role: "status" }, "No rows match."), shown.length > 0 && h("p", { className: "el-inbox-facts el-inbox-keys" }, "Enter accepts the recommendation · a letter picks that option · Space selects · ↑ ↓ move"), shown.length > 0 && h("div", {
+		}), snapshot && rows.some(isOpen) && !shown.length && h("p", { role: "status" }, "No rows match."), shown.length > 0 && h("p", { className: "el-inbox-facts el-inbox-keys" }, "Enter accepts the recommendation, or confirms a provisional answer · a letter picks that option · Space selects · ↑ ↓ move"), shown.length > 0 && h("div", {
 			className: "el-inbox-list",
 			role: "list"
 		}, shown.map((row) => h("div", {
