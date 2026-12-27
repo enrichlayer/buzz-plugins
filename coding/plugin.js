@@ -4097,6 +4097,32 @@ function createQuestionControls(ctx) {
 		ActionButton
 	};
 }
+// src/link-problems.ts
+/** For one kind of card: what is known of each link, by viewer and question, until the plugin starts again. */
+function createLinkProblems(React) {
+	/** An entry from the first press of Open link on; empty while nothing went wrong. */
+	const problems = /* @__PURE__ */ new Map();
+	const watchers = /* @__PURE__ */ new Set();
+	const subscribe = (watch) => {
+		watchers.add(watch);
+		return () => {
+			watchers.delete(watch);
+		};
+	};
+	return {
+		/** What is known now, also when the card that asks has not been drawn again since it changed. */
+		current: (key) => key === null ? void 0 : problems.get(key),
+		set(key, problem) {
+			if (key === null) return;
+			problems.set(key, problem);
+			for (const watch of watchers) watch();
+		},
+		useProblem(key) {
+			const read = () => key === null ? void 0 : problems.get(key);
+			return React.useSyncExternalStore(subscribe, read, read);
+		}
+	};
+}
 // src/one-press.ts
 function inTextField(target) {
 	return ["INPUT", "TEXTAREA"].includes(target.tagName);
@@ -4677,7 +4703,7 @@ var LINK = {
 	color: "var(--text-link)",
 	fontWeight: 600
 };
-/** Where a link opens: Buzz hands a click on such a link to the system browser, and tells the page nothing about the outcome. */
+/** Where a link opens: Buzz hands a click on such a link to the system browser, and gives a plugin no result. */
 var NEW_PAGE = {
 	target: "_blank",
 	rel: "noopener noreferrer"
@@ -4689,11 +4715,7 @@ function createRecordCard(React, { icon, controls }) {
 	const AnswerChoices = createAnswerChoices(React);
 	const QuestionTabs = createQuestionTabs(React);
 	const useDrafts = createDrafts(React);
-	/**
-	* Links whose Open link was pressed to answer, by viewer and question, while the page is open: a card that went away and
-	* came back, or whose answer failed, sends the answer without opening the page a second time.
-	*/
-	const pressedLinks = /* @__PURE__ */ new Set();
+	const linkProblems = createLinkProblems(React);
 	/** The card's own look. Buzz's buttons stay outside it, as its rules restyle every button inside. */
 	function Look({ children }) {
 		return h("div", { "data-el-choice": "" }, children);
@@ -4947,13 +4969,13 @@ function createRecordCard(React, { icon, controls }) {
 	* An open link. Its main button opens the page and then answers; once pressed, or while an answer is on its way, Open
 	* link only opens the page. The button is Buzz's own, which cannot be a link, so it presses the card's hidden one.
 	*/
-	function OpenLink({ link, pressed, onPressed, off, sending, send, decline, heading, notice }) {
+	function OpenLink({ link, pressed, first, off, sending, send, decline, heading, notice }) {
 		const page = React.useRef(null);
 		const onlyOpens = off || pressed;
 		const open = () => {
-			if (!page.current) return;
+			if (!page.current || !onlyOpens && !first()) return;
 			page.current.click();
-			if (!onlyOpens && onPressed()) send({});
+			if (!onlyOpens) send({});
 		};
 		return h("article", {
 			"data-el-question-record": "open",
@@ -5021,7 +5043,8 @@ function createRecordCard(React, { icon, controls }) {
 		const settled = resolution.state !== "open" && resolution.state !== "unavailable";
 		const key = "creation" in resolution ? `${viewer}/${resolution.creation.id}` : null;
 		const [drafts, setDraft] = useDrafts(key, "", settled);
-		const pressed = key !== null && pressedLinks.has(key);
+		const linkProblem = linkProblems.useProblem(key);
+		const pressed = linkProblem !== void 0;
 		const busy = React.useRef(false);
 		const submitted = React.useRef(false);
 		const settledRef = React.useRef(null);
@@ -5032,15 +5055,15 @@ function createRecordCard(React, { icon, controls }) {
 		React.useEffect(() => {
 			if (waiting) setError("");
 		}, [waiting]);
-		/** Publishes the owner's settlement of an open question, under the title it was created with. */
-		async function settle({ record, creation, head }, content) {
+		/** Publishes the owner's settlement of an open question, under the title it was created with. fail is told why it was not saved. */
+		async function settle({ record, creation, head }, content, fail = setError) {
 			if (busy.current || outgoing.state || viewer !== record.owner) return;
 			const base = {
 				...head,
 				title: creation.title
 			};
 			if (!fitsOutbox(base, content)) {
-				setError(TOO_LARGE);
+				fail(TOO_LARGE);
 				return;
 			}
 			busy.current = true;
@@ -5055,20 +5078,20 @@ function createRecordCard(React, { icon, controls }) {
 				if (latest.state !== "open" && latest.state !== "unavailable" && latest.revision.content !== content) setLostRace(true);
 			} catch (cause) {
 				if (sent) return;
-				if (!isArtifactConflict(cause)) setError(errorMessageOr(cause, "Could not send this answer."));
-				else await afterConflict(head.d);
+				if (!isArtifactConflict(cause)) fail(errorMessageOr(cause, "Could not send this answer."));
+				else await afterConflict(head.d, fail);
 			} finally {
 				busy.current = false;
 				setSending(false);
 			}
 		}
-		async function afterConflict(d) {
+		async function afterConflict(d, fail) {
 			try {
 				const latest = resolveQuestionRecord(await reload(d));
-				if (latest.state === "open") setError("Another change to this question was saved first. It still waits for you, and what you entered is still here: send it again.");
+				if (latest.state === "open") fail("Another change to this question was saved first. It still waits for you, and what you entered is still here: send it again.");
 				else if (latest.state !== "unavailable") setLostRace(true);
 			} catch {
-				setError("Another change to this question was saved first, and reading it failed. Try again.");
+				fail("Another change to this question was saved first, and reading it failed. Try again.");
 			}
 		}
 		const heading = resolution.record ? h(Message, {
@@ -5095,7 +5118,7 @@ function createRecordCard(React, { icon, controls }) {
 			record,
 			heading
 		}, h("p", { role: "status" }, viewer !== record.owner ? "Waiting for the agent's owner to answer." : "This question has too many changes to take an answer here. Reply in the thread instead."));
-		const alert = error || (outgoing.failure === null ? "" : failureText(outgoing.failure)) || (problem ? `Could not read the latest state of this question: ${problem}` : "");
+		const alert = error || (outgoing.failure === null ? "" : failureText(outgoing.failure)) || (sending ? "" : linkProblem) || (problem ? `Could not read the latest state of this question: ${problem}` : "");
 		const notice = waiting ? h("p", {
 			role: "status",
 			"data-el-outgoing": waiting
@@ -5106,26 +5129,26 @@ function createRecordCard(React, { icon, controls }) {
 			send: (answer) => void settle(resolution, buildRecordAnswer(record, answer)),
 			decline: () => void settle(resolution, buildRecordDecline(record))
 		};
-		/** Notes the press that answers; false when another came first, which a card not drawn again since does not show. */
-		const onPressed = () => {
-			if (key === null || pressedLinks.has(key)) return false;
-			pressedLinks.add(key);
-			return true;
-		};
-		return record.link ? h(OpenLink, {
-			...actions,
-			link: record.link,
-			pressed,
-			onPressed,
-			heading,
-			notice
-		}) : h(OpenForm, {
+		if (!record.link) return h(OpenForm, {
 			...actions,
 			fields: record.fields,
 			heading,
 			notice,
 			drafts,
 			onDraft: setDraft
+		});
+		const send = (answer) => {
+			linkProblems.set(key, "");
+			settle(resolution, buildRecordAnswer(record, answer), (reason) => linkProblems.set(key, reason));
+		};
+		return h(OpenLink, {
+			...actions,
+			send,
+			link: record.link,
+			pressed,
+			first: () => !busy.current && linkProblems.current(key) === void 0,
+			heading,
+			notice
 		});
 	};
 }

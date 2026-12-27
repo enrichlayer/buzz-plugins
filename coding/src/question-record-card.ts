@@ -4,6 +4,7 @@
 import type * as ReactNamespace from "react";
 import type { ComponentType, CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { errorMessageOr } from "./json";
+import { createLinkProblems } from "./link-problems";
 import { dropHeldKey, dropRepeatedClick } from "./one-press";
 import type { QuestionControls } from "./question-controls";
 import { createDrafts, type Drafts } from "./question-drafts";
@@ -62,7 +63,7 @@ const ROW: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "cen
 const ACTIONS: CSSProperties = { ...ROW, justifyContent: "flex-end", marginTop: 16 };
 const KEYS: CSSProperties = { flex: "1 1 240px", color: "var(--text-subtle)", fontSize: ".75rem" };
 const LINK: CSSProperties = { color: "var(--text-link)", fontWeight: 600 };
-/** Where a link opens: Buzz hands a click on such a link to the system browser, and tells the page nothing about the outcome. */
+/** Where a link opens: Buzz hands a click on such a link to the system browser, and gives a plugin no result. */
 const NEW_PAGE = { target: "_blank", rel: "noopener noreferrer" };
 const NOT_OPENED = "Buzz does not say whether the page opened. If it did not, use Open link.";
 
@@ -72,11 +73,7 @@ export function createRecordCard(React: typeof ReactNamespace, { icon, controls 
   const AnswerChoices = createAnswerChoices(React);
   const QuestionTabs = createQuestionTabs(React);
   const useDrafts = createDrafts<FieldDraft>(React);
-  /**
-   * Links whose Open link was pressed to answer, by viewer and question, while the page is open: a card that went away and
-   * came back, or whose answer failed, sends the answer without opening the page a second time.
-   */
-  const pressedLinks = new Set<string>();
+  const linkProblems = createLinkProblems(React);
 
   /** The card's own look. Buzz's buttons stay outside it, as its rules restyle every button inside. */
   function Look({ children }: { children?: ReactNode }) {
@@ -252,16 +249,17 @@ export function createRecordCard(React: typeof ReactNamespace, { icon, controls 
    * An open link. Its main button opens the page and then answers; once pressed, or while an answer is on its way, Open
    * link only opens the page. The button is Buzz's own, which cannot be a link, so it presses the card's hidden one.
    */
-  function OpenLink({ link, pressed, onPressed, off, sending, send, decline, heading, notice }: Actions & {
-    link: RecordLink; pressed: boolean; onPressed(): boolean; heading: ReactNode; notice: ReactNode;
+  function OpenLink({ link, pressed, first, off, sending, send, decline, heading, notice }: Actions & {
+    link: RecordLink; pressed: boolean; first(): boolean; heading: ReactNode; notice: ReactNode;
   }) {
     const page = React.useRef<HTMLAnchorElement>(null);
     const onlyOpens = off || pressed;
     const open = () => {
-      if (!page.current) return;
+      // A press from before this card was drawn again, here or on another card of this question, has done both already.
+      if (!page.current || !onlyOpens && !first()) return;
       page.current.click();
-      // The click has handed the page over by now: the answer comes second, and only from the first press.
-      if (!onlyOpens && onPressed()) send({});
+      // The click has handed the page over by now: the answer comes second.
+      if (!onlyOpens) send({});
     };
     return h("article", { "data-el-question-record": "open", "aria-label": "Link for you", style: CARD, onClickCapture: dropRepeatedClick, onKeyDown: dropHeldKey },
       h(Look, null, heading, h(LinkAddress, { link, open: false }),
@@ -313,7 +311,9 @@ export function createRecordCard(React: typeof ReactNamespace, { icon, controls 
     // An unavailable question may be read whole again: what was typed for it stays.
     const key = "creation" in resolution ? `${viewer}/${resolution.creation.id}` : null;
     const [drafts, setDraft] = useDrafts(key, "", settled);
-    const pressed = key !== null && pressedLinks.has(key);
+    // Why the answer Open link sent was not saved, on every card of the question; undefined until it was pressed.
+    const linkProblem = linkProblems.useProblem(key);
+    const pressed = linkProblem !== undefined;
     const busy = React.useRef(false);
     const submitted = React.useRef(false);
     const settledRef = React.useRef<HTMLParagraphElement>(null);
@@ -327,12 +327,12 @@ export function createRecordCard(React: typeof ReactNamespace, { icon, controls 
       if (waiting) setError("");
     }, [waiting]);
 
-    /** Publishes the owner's settlement of an open question, under the title it was created with. */
-    async function settle({ record, creation, head }: OpenRecord, content: string) {
+    /** Publishes the owner's settlement of an open question, under the title it was created with. fail is told why it was not saved. */
+    async function settle({ record, creation, head }: OpenRecord, content: string, fail: (problem: string) => void = setError) {
       if (busy.current || outgoing.state || viewer !== record.owner) return;
       const base = { ...head, title: creation.title };
       if (!fitsOutbox(base, content)) {
-        setError(TOO_LARGE);
+        fail(TOO_LARGE);
         return;
       }
       busy.current = true;
@@ -349,20 +349,20 @@ export function createRecordCard(React: typeof ReactNamespace, { icon, controls 
       } catch (cause) {
         // A read that failed after the relay took the answer is tried again (outgoing).
         if (sent) return;
-        if (!isArtifactConflict(cause)) setError(errorMessageOr(cause, "Could not send this answer."));
-        else await afterConflict(head.d);
+        if (!isArtifactConflict(cause)) fail(errorMessageOr(cause, "Could not send this answer."));
+        else await afterConflict(head.d, fail);
       } finally {
         busy.current = false;
         setSending(false);
       }
     }
-    async function afterConflict(d: string) {
+    async function afterConflict(d: string, fail: (problem: string) => void) {
       try {
         const latest = resolveQuestionRecord(await reload(d));
-        if (latest.state === "open") setError("Another change to this question was saved first. It still waits for you, and what you entered is still here: send it again.");
+        if (latest.state === "open") fail("Another change to this question was saved first. It still waits for you, and what you entered is still here: send it again.");
         else if (latest.state !== "unavailable") setLostRace(true);
       } catch {
-        setError("Another change to this question was saved first, and reading it failed. Try again.");
+        fail("Another change to this question was saved first, and reading it failed. Try again.");
       }
     }
 
@@ -379,17 +379,16 @@ export function createRecordCard(React: typeof ReactNamespace, { icon, controls 
       return h(WaitingQuestion, { record, heading }, h("p", { role: "status" }, viewer !== record.owner ? "Waiting for the agent's owner to answer."
         : "This question has too many changes to take an answer here. Reply in the thread instead."));
     }
-    const alert = error || (outgoing.failure === null ? "" : failureText(outgoing.failure)) || (problem ? `Could not read the latest state of this question: ${problem}` : "");
+    const alert = error || (outgoing.failure === null ? "" : failureText(outgoing.failure)) || (sending ? "" : linkProblem) || (problem ? `Could not read the latest state of this question: ${problem}` : "");
     const notice = waiting ? h("p", { role: "status", "data-el-outgoing": waiting }, OUTGOING_TEXT[waiting]) : alert ? h("p", { role: "alert" }, alert) : null;
     const actions: Actions = { off: sending || waiting !== null, sending,
       send: (answer) => void settle(resolution, buildRecordAnswer(record, answer)), decline: () => void settle(resolution, buildRecordDecline(record)) };
-    /** Notes the press that answers; false when another came first, which a card not drawn again since does not show. */
-    const onPressed = () => {
-      if (key === null || pressedLinks.has(key)) return false;
-      pressedLinks.add(key);
-      return true;
+    if (!record.link) return h(OpenForm, { ...actions, fields: record.fields, heading, notice, drafts, onDraft: setDraft });
+    const send = (answer: RecordAnswer) => {
+      linkProblems.set(key, "");
+      void settle(resolution, buildRecordAnswer(record, answer), (reason) => linkProblems.set(key, reason));
     };
-    return record.link ? h(OpenLink, { ...actions, link: record.link, pressed, onPressed, heading, notice }) : h(OpenForm, { ...actions, fields: record.fields, heading, notice, drafts, onDraft: setDraft });
+    return h(OpenLink, { ...actions, send, link: record.link, pressed, first: () => !busy.current && linkProblems.current(key) === undefined, heading, notice });
   };
 }
 

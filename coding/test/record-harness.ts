@@ -155,8 +155,8 @@ export const hostUi = {
 export const rowFor = (anchor: Event, more: object = {}) => ({ id: anchor.id, channelId: tagOf(anchor, "h"), authorId: anchor.pubkey, createdAt: anchor.created_at,
   content: anchor.content, mentions: [], attachments: [], reactions: [], replyCount: 0, participants: [], ...more });
 
-/** The accessory below a message, drawn over a relay, and what a person does with it. */
-export async function drawCard(relay: RecordRelay, anchor: Event, { ui = false, row = {} }: { ui?: boolean; row?: object } = {}) {
+/** The accessory below a message, drawn over a relay, and what a person does with it; copies draws it more than once, each in a section. */
+export async function drawCard(relay: RecordRelay, anchor: Event, { ui = false, row = {}, copies = 1 }: { ui?: boolean; row?: object; copies?: number } = {}) {
   const accessories: Record<string, Registered> = {};
   const cleanups: (() => void)[] = [];
   const snapshot = { status: "ready", generation: 1, scope: "https://community.example:x", session: relay.session, viewer: relay.session.viewer };
@@ -166,12 +166,13 @@ export async function drawCard(relay: RecordRelay, anchor: Event, { ui = false, 
     effect: (execute: () => () => void) => { cleanups.push(execute()); },
     ...ui ? { reflect: { get: (name: string) => name === "ui" ? hostUi : undefined } } : {},
   }));
-  let frame: (session: object) => void = noop;
+  let frame: (session: object, on?: Event) => void = noop;
   let drawn = 0;
   function Frame() {
-    const [session, setSession] = React.useState<object>(relay.session);
-    frame = (next) => { drawn++; setSession({ ...next }); };
-    return h(accessories["native-agent-prompt"].component, { key: drawn, message: rowFor(anchor, row), session: hostPart(session) });
+    const [{ session, on }, setShown] = React.useState<{ session: object; on: Event }>({ session: relay.session, on: anchor });
+    frame = (next, nextOn = on) => { drawn++; setShown({ session: { ...next }, on: nextOn }); };
+    const card = (key: number) => h(accessories["native-agent-prompt"].component, { key, message: rowFor(on, row), session: hostPart(session) });
+    return copies === 1 ? card(drawn) : h(React.Fragment, null, Array.from({ length: copies }, (_, copy) => h("section", { key: copy }, card(drawn))));
   }
   const view = await mount(h(Frame));
   const { container } = view;
@@ -207,6 +208,11 @@ export async function drawCard(relay: RecordRelay, anchor: Event, { ui = false, 
     /** The message goes out of view and comes back, in the same page; with a session, after a reconnection. */
     async redraw(session: object = relay.session) {
       await act(async () => { frame(session); });
+      await settle();
+    },
+    /** The same plugin draws another message, or this one for another person, instead. */
+    async show(session: object, on: Event) {
+      await act(async () => { frame(session, on); });
       await settle();
     },
     /** The nth click of a run of quick clicks in one place (2 for the second of a double click). */
@@ -269,7 +275,7 @@ export function slowTimers() {
 }
 
 /** Draws a card, runs a test on it and takes it away again. */
-export async function withCard(relay: RecordRelay, anchor: Event, use: (card: DrawnCard) => Promise<void> | void, options: { ui?: boolean; row?: object } = {}) {
+export async function withCard(relay: RecordRelay, anchor: Event, use: (card: DrawnCard) => Promise<void> | void, options: { ui?: boolean; row?: object; copies?: number } = {}) {
   const card = await drawCard(relay, anchor, options);
   try { await use(card); } finally { await card.close(); }
 }

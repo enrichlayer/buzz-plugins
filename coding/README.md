@@ -28,7 +28,7 @@ that asked checks who answered and whether the answer counts.
   `https` addresses. **Open link** opens the page in your browser and tells the agent that you agree to open it, not what
   you did there. After that it stays on the card and only opens the page. Buzz does not tell the card whether the page
   opened. If your answer could not be saved, the card says so, and **Send answer** sends it without opening the page
-  again. Typing `ok` in the thread agrees without opening.
+  again. That lasts until the plugin restarts or updates: **Open link** then opens the page and answers, as at first.
 - **Decline.** Says no to a form or a link without answering it.
 - **How a question ended.** The card says whether it was answered on the card or by typing, declined, or cancelled and
   why. When its state cannot be told safely it says **Question unavailable** and has no buttons: reply in the thread.

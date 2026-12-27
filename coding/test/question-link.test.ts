@@ -10,6 +10,7 @@ import { ASKER, OWNER, STRANGER, answerOf, answered, ask, cancelled, example, li
 
 const URL_ = "https://example.invalid:8443/path?full=yes#section";
 const askLink = (options: Parameters<typeof ask>[1] = {}) => ask(linkBody(URL_, "example.invalid:8443"), options);
+const NOT_OPENED = /Buzz does not say whether the page opened\. If it did not, use Open link\./;
 const openings = (log: readonly string[]) => log.filter((entry) => entry.startsWith("opened")).length;
 
 /**
@@ -65,9 +66,97 @@ test("the card never says that the page opened, since Buzz reports nothing", () 
   const { anchor, relay } = askLink();
   await withCard(relay, anchor, async (card) => {
     await card.click("Open link");
-    assert.match(card.text(), /Buzz does not say whether the page opened\. If it did not, use Open link\./);
+    assert.match(card.text(), NOT_OPENED);
+  });
+  const held = askLink();
+  held.relay.hold();
+  await withCard(held.relay, held.anchor, async (card) => {
+    await card.click("Open link");
+    assert.match(card.text(), NOT_OPENED, "also while the answer is on its way");
   });
 }));
+
+test("a link answered elsewhere says nothing about a page this card never opened", async () => {
+  const { anchor, creation, relay } = askLink();
+  await relay.add(revise(creation, OWNER, answered(creation, {})));
+  await withCard(relay, anchor, (card) => {
+    assert.equal(card.state(), "answered");
+    assert.ok(openLink(card));
+    assert.doesNotMatch(card.text(), NOT_OPENED);
+  });
+});
+
+/** The names of the buttons of the nth card when a question is drawn more than once, and a press on one. */
+const buttonsOf = (card: DrawnCard, copy: number) => [...card.all("section")[copy].querySelectorAll("button")];
+const namesOf = (card: DrawnCard, copy: number) => buttonsOf(card, copy).map((button) => button.textContent);
+const buttonOf = (card: DrawnCard, copy: number, name: string) => present(buttonsOf(card, copy).find((button) => button.textContent === name));
+
+test("a question drawn twice follows one press: the other card says what failed and sends without opening again", () => withBrowser(async (log) => {
+  const { anchor, relay } = askLink();
+  const restore = refuseSends(relay);
+  await withCard(relay, anchor, async (card) => {
+    await card.clickAgain(buttonOf(card, 0, "Open link"), 1);
+    for (const copy of [0, 1]) {
+      assert.deepEqual(namesOf(card, copy), ["Decline", "Open link", "Send answer"], `card ${copy + 1}`);
+      const says = card.all("section")[copy].textContent ?? "";
+      assert.match(says, /The relay is closed\./, `card ${copy + 1}`);
+      assert.match(says, /Your answer was not saved\./, `card ${copy + 1}`);
+    }
+    restore();
+    await card.clickAgain(buttonOf(card, 1, "Send answer"), 1);
+    // The relay tells the channel's subscription, which the other card follows.
+    await relay.add();
+    assert.deepEqual(card.all("section article").map((copy) => copy.getAttribute("data-el-question-record")), ["answered", "answered"]);
+  }, { copies: 2 });
+  assert.deepEqual([openings(log), relay.sent.length], [1, 1]);
+}));
+
+test("a question drawn twice and pressed on both cards at once opens once and answers once", () => withBrowser(async (log) => {
+  const { anchor, relay } = askLink();
+  relay.hold();
+  await withCard(relay, anchor, async (card) => {
+    const buttons = [0, 1].map((copy) => buttonOf(card, copy, "Open link"));
+    await act(async () => { for (const button of buttons) button.click(); });
+    await settle();
+    assert.deepEqual([openings(log), relay.sent.length], [1, 1]);
+    assert.doesNotMatch(card.text(), /Your answer was not saved/, "while it is on its way, neither card says it failed");
+    await card.clickAgain(buttonOf(card, 1, "Open link"), 1);
+    assert.deepEqual([openings(log), relay.sent.length], [2, 1], "the next press opens the page again and does not answer");
+    await relay.outcome(0, "accepted");
+    // The relay tells the channel's subscription, which the other card follows.
+    await relay.add();
+    assert.deepEqual(card.all("section article").map((copy) => copy.getAttribute("data-el-question-record")), ["answered", "answered"]);
+  }, { copies: 2 });
+}));
+
+test("a press is remembered for one question and one person only", () => withBrowser(async (log) => {
+  const first = askLink();
+  const other = askLink();
+  refuseSends(first.relay);
+  await withCard(first.relay, first.anchor, async (card) => {
+    await card.click("Open link");
+    assert.deepEqual(card.buttons(), ["Decline", "Open link", "Send answer"]);
+    await card.show(other.relay.session, other.anchor);
+    assert.deepEqual(card.buttons(), ["Decline", "Open link"], "another question");
+    await card.show(recordRelay(first.relay.events, { viewer: STRANGER }).session, first.anchor);
+    assert.deepEqual([card.state(), card.buttons()], ["waiting", []], "another person");
+    await card.show(first.relay.session, first.anchor);
+    assert.deepEqual(card.buttons(), ["Decline", "Open link", "Send answer"], "back to the first");
+    assert.equal(openings(log), 1);
+  });
+}));
+
+test("the link the button presses is out of sight, and Open link stops being the main button once Send answer is there", async () => {
+  const { anchor, relay } = askLink();
+  refuseSends(relay);
+  await withCard(relay, anchor, async (card) => {
+    assert.deepEqual(card.all("a").map((link) => [link.hidden, link.tabIndex]), [[true, -1]]);
+    const main = () => card.all("[data-host-button=prominent]").map((button) => button.textContent);
+    assert.deepEqual(main(), ["Open link"]);
+    await card.click("Open link");
+    assert.deepEqual(main(), ["Send answer"]);
+  }, { ui: true });
+});
 
 test("an answer that was not saved is said and sent again without opening the page twice", () => withBrowser(async (log) => {
   const { anchor, relay } = askLink();
