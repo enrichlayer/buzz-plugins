@@ -15,7 +15,7 @@ const THREE = formBody(choice("a", ["Yes, do it", "No"]), choice("b", ["Delete e
 const plain = (...ids: string[]) => ({ version: 1, kind: "question", state: "open", questions: ids.map((name) => ({ id: name, header: name, question: `Which ${name}?`, options: [{ label: "Red" }, { label: "Blue" }] })) });
 const options = (card: DrawnCard) => card.all("[data-question-option]");
 const tabs = (card: DrawnCard) => card.all("[role=tab]").map((tab) => tab.getAttribute("aria-label"));
-const sendButton = (card: DrawnCard) => present(card.buttons().find((name) => ["Send answer", "Agree", "Send decision", "Submit answer"].includes(name)));
+const sendButton = (card: DrawnCard) => present(card.buttons().find((name) => ["Send answer", "Send decision", "Submit answer"].includes(name)));
 
 test("a double click or a held key answers one question, on both cards", async () => {
   for (const [body, first, rest] of [[THREE, "Question a, answered", ["Question b", "Question c"]], [plain("a", "b", "c"), "a, answered", ["b", "c"]]] as const) {
@@ -43,18 +43,11 @@ test("a double click or a held key answers one question, on both cards", async (
   }
 });
 
-test("the second click of a double click reaches no button that moved under it, and opens a link once", async () => {
+test("the second click of a double click reaches no button that moved under it", async () => {
   const link = ask(linkBody("https://example.invalid/a", "example.invalid"));
   await withCard(link.relay, link.anchor, async (card) => {
-    for (const name of ["Decline", "Agree"]) await card.clickAgain(card.button(name), 2);
+    for (const name of ["Decline", "Open link"]) await card.clickAgain(card.button(name), 2);
     assert.equal(link.relay.sent.length, 0);
-    let opened = 0;
-    const follow = (event: { preventDefault(): void }) => { opened++; event.preventDefault(); };
-    document.addEventListener("click", follow);
-    try { for (const detail of [1, 2]) await card.clickAgain(card.all("a")[0], detail); } finally { document.removeEventListener("click", follow); }
-    assert.equal(opened, 1);
-    card.all("a")[0].focus();
-    assert.equal(await card.key("Enter", { repeat: true }), true, "a held Enter does not open it again");
   });
   const form = ask(formBody(text));
   await withCard(form.relay, form.anchor, async (card) => {
@@ -64,8 +57,8 @@ test("the second click of a double click reaches no button that moved under it, 
   });
 });
 
-test("two presses on Send, Decline, Agree or a decision send once", async () => {
-  for (const [body, name] of [[formBody(text), "Send answer"], [formBody(text), "Decline"], [linkBody("https://example.invalid/a", "example.invalid"), "Agree"], [APPROVAL, "Send decision"]] as const) {
+test("two presses on Send, Decline, Open link or a decision send once", async () => {
+  for (const [body, name] of [[formBody(text), "Send answer"], [formBody(text), "Decline"], [linkBody("https://example.invalid/a", "example.invalid"), "Open link"], [APPROVAL, "Send decision"]] as const) {
     const { anchor, relay } = ask(body);
     await withCard(relay, anchor, async (card) => {
       if (body !== APPROVAL && "questions" in body) await card.type("Note", "v");

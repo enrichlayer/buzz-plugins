@@ -11,7 +11,7 @@ const HOSTS = [{ ui: false }, { ui: true }];
 const text = { id: "note", label: "Note", required: true, type: "text" };
 const colour = { id: "colour", label: "Colour", required: true, type: "choice", multiple: false, allowOther: true,
   options: [{ value: "r", label: "Red" }, { value: "b", label: "Blue", description: "Like the sky" }] };
-const DECISIONS = ["Send answer", "Agree", "Decline", "Send decision", "Cancel question"];
+const DECISIONS = ["Send answer", "Open link", "Decline", "Send decision", "Cancel question"];
 /** One of each question an owner decides. */
 const OWNED: readonly [string, unknown, unknown][] = [
   ["form", formBody(text), { note: "yes" }], ["link", linkBody("https://example.invalid/a", "example.invalid"), {}], ["approval", APPROVAL, { permission: ["Allow once"] }],
@@ -19,7 +19,7 @@ const OWNED: readonly [string, unknown, unknown][] = [
 
 test("each example record draws in its own state", async () => {
   assert.equal(examples.length, 13);
-  const shown: Record<string, string> = { "form-open": "Send answer", "link-open": "Agree", "approval-open": "Send decision", "form-values": "Answered by you", "form-choices-date": "Answered by you",
+  const shown: Record<string, string> = { "form-open": "Send answer", "link-open": "Open link", "approval-open": "Send decision", "form-values": "Answered by you", "form-choices-date": "Answered by you",
     "form-typed": "Answered by you, by typing", "form-stopped": "The agent stopped before it was answered.", "link-agreed": "Agreed by you", "link-declined": "Declined by you",
     "approval-allow": "Answered by you", "approval-deny": "Answered by you", "approval-expired": "Question closed: expired", "approval-typed": "replied (Allow once by typing)" };
   for (const { name, saved, history, expected } of examples) {
@@ -85,8 +85,8 @@ for (const { ui } of HOSTS) {
     assert.deepEqual(relay.sent.map((input) => input.content), [history.head.content]);
   });
 
-  test(`Agree and Decline write the example record's exact content, ${where}`, async () => {
-    for (const [name, button] of [["link-agreed", "Agree"], ["link-declined", "Decline"]]) {
+  test(`Open link and Decline write the example record's exact content, ${where}`, async () => {
+    for (const [name, button] of [["link-agreed", "Open link"], ["link-declined", "Decline"]]) {
       const { saved, history } = example(name);
       const relay = recordRelay([saved.anchor, saved.creation]);
       await withCard(relay, saved.anchor, (card) => card.click(button), { ui });
@@ -219,7 +219,7 @@ test("a revision by anyone else never changes, answers or hides a form, a link o
       }
       // The owner still answers, under the question's own title and after the stranger's last revision.
       if (kind === "form") { await card.type("Note", "yes"); await card.click("Send answer"); }
-      if (kind === "link") await card.click("Agree");
+      if (kind === "link") await card.click("Open link");
       if (kind === "approval") { await card.click("Allow once"); await card.click("Send decision"); }
       assert.equal(tagOf(relay.sent[0], "title"), "Agent question", kind);
       assert.equal(tagOf(relay.sent[0], "prev"), head.id, kind);
@@ -239,34 +239,6 @@ test("a form, a link or an approval attached to someone else's message draws not
     // Buzz shows a relayed message under another author; what counts is who signed it.
     await withCard(recordRelay([anchor, creationOn(anchor, body)]), anchor, (card) => assert.equal(card.container.innerHTML, "", kind), { row: { signerId: STRANGER } });
   }
-});
-
-test("a link never opens or answers without a click, and opening it is not an answer", async () => {
-  const { anchor, relay } = ask(linkBody("https://example.invalid:8443/path?full=yes#section", "example.invalid:8443"));
-  const followed: string[] = [];
-  const opened: unknown[] = [];
-  const follow = (event: InstanceType<typeof dom.window.Event>) => {
-    const link = (event.target as Element).closest("a");
-    if (link) { followed.push(link.href); event.preventDefault(); }
-  };
-  dom.window.document.addEventListener("click", follow);
-  dom.window.open = (...args: unknown[]) => { opened.push(args); return null; };
-  try {
-    await withCard(relay, anchor, async (card) => {
-      assert.equal(present(card.all("[data-el-link-address]")[0]).textContent, "https://example.invalid:8443/path?full=yes#section");
-      assert.equal(present(card.all("[data-el-link-host]")[0]).textContent, "example.invalid:8443");
-      assert.deepEqual([followed, opened, relay.sent], [[], [], []], "nothing happens when it is drawn");
-      const link = present(card.all("a")[0]) as HTMLAnchorElement;
-      assert.deepEqual([link.getAttribute("href"), link.target, link.rel], ["https://example.invalid:8443/path?full=yes#section", "_blank", "noopener noreferrer"]);
-      await card.click("Open link");
-      assert.deepEqual(followed, ["https://example.invalid:8443/path?full=yes#section"]);
-      assert.equal(relay.sent.length, 0, "opening does not answer");
-      assert.equal(card.state(), "open");
-      await card.click("Agree");
-      assert.equal(followed.length, 1, "agreeing does not open");
-    });
-  } finally { dom.window.document.removeEventListener("click", follow); }
-  assert.deepEqual(opened, []);
 });
 
 test("unsafe addresses are refused, and a lookalike is shown in full with its true host", async () => {

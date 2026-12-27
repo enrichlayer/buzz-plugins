@@ -62,6 +62,9 @@ const ROW: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "cen
 const ACTIONS: CSSProperties = { ...ROW, justifyContent: "flex-end", marginTop: 16 };
 const KEYS: CSSProperties = { flex: "1 1 240px", color: "var(--text-subtle)", fontSize: ".75rem" };
 const LINK: CSSProperties = { color: "var(--text-link)", fontWeight: 600 };
+/** Where a link opens: Buzz hands a click on such a link to the system browser, and tells the page nothing about the outcome. */
+const NEW_PAGE = { target: "_blank", rel: "noopener noreferrer" };
+const NOT_OPENED = "Buzz does not say whether the page opened. If it did not, use Open link.";
 
 export function createRecordCard(React: typeof ReactNamespace, { icon, controls }: { icon?: ComponentType; controls: QuestionControls }) {
   const h = React.createElement;
@@ -69,6 +72,11 @@ export function createRecordCard(React: typeof ReactNamespace, { icon, controls 
   const AnswerChoices = createAnswerChoices(React);
   const QuestionTabs = createQuestionTabs(React);
   const useDrafts = createDrafts<FieldDraft>(React);
+  /**
+   * Links whose Open link was pressed to answer, by viewer and question, while the page is open: a card that went away and
+   * came back, or whose answer failed, sends the answer without opening the page a second time.
+   */
+  const pressedLinks = new Set<string>();
 
   /** The card's own look. Buzz's buttons stay outside it, as its rules restyle every button inside. */
   function Look({ children }: { children?: ReactNode }) {
@@ -86,7 +94,7 @@ export function createRecordCard(React: typeof ReactNamespace, { icon, controls 
         h("div", null, h("dt", null, "Address"), h("dd", null, h("bdo", { dir: "ltr", "data-el-link-address": "" }, link.url))),
         h("div", null, h("dt", null, "Goes to"), h("dd", null, h("strong", { "data-el-link-host": "" }, link.host)))),
       written === link.host ? null : h("p", { role: "note" }, "The address is written differently from the site it goes to. Check the site above before you open it."),
-      open ? h("p", null, h("a", { href: link.url, target: "_blank", rel: "noopener noreferrer", style: LINK }, "Open link")) : null);
+      open ? h("p", null, h("a", { ...NEW_PAGE, href: link.url, style: LINK }, "Open link")) : null);
   }
 
   /** The input, choices or date of one field, with what it accepts and what is wrong with what was entered. */
@@ -240,13 +248,30 @@ export function createRecordCard(React: typeof ReactNamespace, { icon, controls 
         h(ActionButton, { primary: true, disabled: off || missing.length > 0, onClick: submit }, sending ? "Sending…" : "Send answer")));
   }
 
-  function OpenLink({ link, off, sending, send, decline, heading, notice }: Actions & { link: RecordLink; heading: ReactNode; notice: ReactNode }) {
+  /**
+   * An open link. Its main button opens the page and then answers; once pressed, or while an answer is on its way, Open
+   * link only opens the page. The button is Buzz's own, which cannot be a link, so it presses the card's hidden one.
+   */
+  function OpenLink({ link, pressed, onPressed, off, sending, send, decline, heading, notice }: Actions & {
+    link: RecordLink; pressed: boolean; onPressed(): boolean; heading: ReactNode; notice: ReactNode;
+  }) {
+    const page = React.useRef<HTMLAnchorElement>(null);
+    const onlyOpens = off || pressed;
+    const open = () => {
+      if (!page.current) return;
+      page.current.click();
+      // The click has handed the page over by now: the answer comes second, and only from the first press.
+      if (!onlyOpens && onPressed()) send({});
+    };
     return h("article", { "data-el-question-record": "open", "aria-label": "Link for you", style: CARD, onClickCapture: dropRepeatedClick, onKeyDown: dropHeldKey },
-      h(Look, null, heading, h(LinkAddress, { link, open: true }),
-        h("p", null, "Opening the link does not answer. Agree tells the agent that you agree to open it, not that you finished anything there."), notice),
+      h(Look, null, heading, h(LinkAddress, { link, open: false }),
+        h("p", null, "Open link opens the page in your browser and tells the agent that you agree to open it, not that you finished anything there."), notice,
+        pressed ? h("p", { role: "status" }, off ? NOT_OPENED : `Your answer was not saved. Send answer sends it without opening the page again. ${NOT_OPENED}`) : null),
+      h("a", { ...NEW_PAGE, ref: page, href: link.url, hidden: true, tabIndex: -1 }),
       h("div", { style: ACTIONS },
         h(ActionButton, { disabled: off, onClick: decline }, "Decline"),
-        h(ActionButton, { primary: true, disabled: off, onClick: () => send({}) }, sending ? "Sending…" : "Agree")));
+        h(ActionButton, { primary: !onlyOpens, onClick: open }, "Open link"),
+        sending || pressed && !off ? h(ActionButton, { primary: true, disabled: off, onClick: () => send({}) }, sending ? "Sending…" : "Send answer") : null));
   }
 
   /** An open question as everyone but the owner sees it: what is asked, without a control. */
@@ -258,19 +283,21 @@ export function createRecordCard(React: typeof ReactNamespace, { icon, controls 
       children);
   }
 
-  function SettledQuestion({ resolution, viewer, lostRace, heading, focusRef }: {
-    resolution: SettledRecord; viewer: string | undefined; lostRace: boolean; heading: ReactNode; focusRef: ReactNamespace.RefObject<HTMLParagraphElement | null>;
+  function SettledQuestion({ resolution, viewer, lostRace, pressed, heading, focusRef }: {
+    resolution: SettledRecord; viewer: string | undefined; lostRace: boolean; pressed: boolean; heading: ReactNode; focusRef: ReactNamespace.RefObject<HTMLParagraphElement | null>;
   }) {
     const { record, state } = resolution;
     const owner = record.owner === viewer ? "you" : `${record.owner.slice(0, 8)}…`;
     const did = state === "cancelled" ? "Question cancelled"
       : `${lostRace ? "Already " : ""}${state === "declined" ? "declined" : record.link ? "agreed" : "answered"} by ${owner}${resolution.typed ? ", by typing" : ""}`;
-    return h("article", { "data-el-choice": "", "data-el-question-record": state },
+    const opens = record.link !== null && state === "answered" && record.owner === viewer;
+    // The second click of the double click that answered lands on this card.
+    return h("article", { "data-el-choice": "", "data-el-question-record": state, onClickCapture: dropRepeatedClick, onKeyDown: dropHeldKey },
       h("p", { role: "status", tabIndex: -1, ref: focusRef, className: "el-choice-title" }, did[0].toUpperCase() + did.slice(1)),
       state === "cancelled" ? h("p", null, CLOSED[resolution.closure]) : null,
       lostRace ? h("p", { role: "status" }, state === "cancelled" ? "Your answer was not accepted; the question was closed first." : "Your answer was not accepted; this answer won the race.") : null,
       heading,
-      record.link ? h(LinkAddress, { link: record.link, open: state === "answered" && record.owner === viewer })
+      record.link ? h(React.Fragment, null, h(LinkAddress, { link: record.link, open: opens }), opens && pressed ? h("p", null, NOT_OPENED) : null)
         : state === "answered" ? h("dl", { className: "el-choice-answers" }, record.fields.map((field) => h("div", { key: field.id },
           h("dt", null, visibleText(field.label)),
           h("dd", { style: VERBATIM }, answerParts(field, Object.hasOwn(resolution.answer, field.id) ? resolution.answer[field.id] : undefined).map((part, index) =>
@@ -284,7 +311,9 @@ export function createRecordCard(React: typeof ReactNamespace, { icon, controls 
     const [lostRace, setLostRace] = React.useState(false);
     const settled = resolution.state !== "open" && resolution.state !== "unavailable";
     // An unavailable question may be read whole again: what was typed for it stays.
-    const [drafts, setDraft] = useDrafts("creation" in resolution ? `${viewer}/${resolution.creation.id}` : null, "", settled);
+    const key = "creation" in resolution ? `${viewer}/${resolution.creation.id}` : null;
+    const [drafts, setDraft] = useDrafts(key, "", settled);
+    const pressed = key !== null && pressedLinks.has(key);
     const busy = React.useRef(false);
     const submitted = React.useRef(false);
     const settledRef = React.useRef<HTMLParagraphElement>(null);
@@ -344,7 +373,7 @@ export function createRecordCard(React: typeof ReactNamespace, { icon, controls 
         h("p", null, `${UNAVAILABLE[resolution.reason]} Reply in the thread instead.`),
         heading);
     }
-    if (resolution.state !== "open") return h(SettledQuestion, { resolution, viewer, lostRace, heading, focusRef: settledRef });
+    if (resolution.state !== "open") return h(SettledQuestion, { resolution, viewer, lostRace, pressed, heading, focusRef: settledRef });
     const { record } = resolution;
     if (viewer !== record.owner || resolution.full) {
       return h(WaitingQuestion, { record, heading }, h("p", { role: "status" }, viewer !== record.owner ? "Waiting for the agent's owner to answer."
@@ -354,7 +383,13 @@ export function createRecordCard(React: typeof ReactNamespace, { icon, controls 
     const notice = waiting ? h("p", { role: "status", "data-el-outgoing": waiting }, OUTGOING_TEXT[waiting]) : alert ? h("p", { role: "alert" }, alert) : null;
     const actions: Actions = { off: sending || waiting !== null, sending,
       send: (answer) => void settle(resolution, buildRecordAnswer(record, answer)), decline: () => void settle(resolution, buildRecordDecline(record)) };
-    return record.link ? h(OpenLink, { ...actions, link: record.link, heading, notice }) : h(OpenForm, { ...actions, fields: record.fields, heading, notice, drafts, onDraft: setDraft });
+    /** Notes the press that answers; false when another came first, which a card not drawn again since does not show. */
+    const onPressed = () => {
+      if (key === null || pressedLinks.has(key)) return false;
+      pressedLinks.add(key);
+      return true;
+    };
+    return record.link ? h(OpenLink, { ...actions, link: record.link, pressed, onPressed, heading, notice }) : h(OpenForm, { ...actions, fields: record.fields, heading, notice, drafts, onDraft: setDraft });
   };
 }
 
