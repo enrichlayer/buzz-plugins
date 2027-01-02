@@ -20,6 +20,7 @@ export { HIDDEN_STORE_KEY, MAX_HIDDEN_CARDS } from "./constants";
 export { readHiddenCards } from "./hidden";
 export { publicUrl } from "./links";
 export { youtubeId, fetchVideoTitle, videoThumbnail } from "./youtube";
+export { createBrokerClient, matchesBrokerHost, normalizeHostPattern } from "./broker";
 export { imageFits, imageSize, animatedImage, downscaleImage } from "./images";
 export { createPostStore } from "./store";
 export { openImageCache } from "./image-cache";

@@ -68,6 +68,29 @@ nothing changes for anyone until they switch a channel. A change applies at once
 - `https://pbs.twimg.com`: the small photos and video thumbnails a post card shows.
 - `publicPages`: to read a YouTube video's title. Buzz fetches the page without cookies.
 - `publicImages`: to read a post's photos and a video's thumbnail.
+- `unfurl-broker` (optional local helper `enrichlayer-unfurl-broker`): resolves internal/SSO-protected links through a user-configured HTTPS unfurl broker. No organization hosts or tokens are bundled in the plugin.
+
+## Authenticated unfurl brokers (optional, for internal/SSO links)
+
+Any organization can preview its own Cloudflare Access or SSO-protected links (CRM deals, internal docs, dashboards) without placing credentials inside Buzz Desktop:
+
+1. Put `helpers/unfurl-broker/broker.mjs` on your `PATH` as `enrichlayer-unfurl-broker` (`chmod +x`).
+2. Create `~/.config/el-unfurl/brokers.json` (mode `0600`):
+   ```json
+   {
+     "brokers": [
+       {
+         "name": "Internal Apps",
+         "hostPatterns": ["*.yourcompany.internal"],
+         "brokerUrl": "https://unfurl.yourcompany.com/api/unfurl",
+         "tokenEnv": "YOUR_UNFURL_BROKER_TOKEN"
+       }
+     ]
+   }
+   ```
+3. Your broker endpoint accepts `POST <brokerUrl>` with `Authorization: Bearer <token>` and `{ "url": "https://..." }`, enforces its own authentication and host allowlist server-side, and returns `{ "title": "...", "subtitle": "...", "provider": "...", "badge": "...", "url": "https://..." }`.
+
+Tokens never enter Buzz Desktop or `localStorage`, are sent only to the matching `brokerUrl` with redirects disabled, and nothing is fetched unless the helper is installed and a host pattern matches.
 
 The plugin uses these Buzz services (`inject` in `src/index.ts`):
 
